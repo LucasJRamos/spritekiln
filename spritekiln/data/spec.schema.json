@@ -385,15 +385,20 @@
         "shell": {"$ref": "#/$defs/expr", "description": "Hollow it: a shell this thick around its surface."}, "elongate": {"$ref": "#/$defs/vec", "description": "Stretch its middle: half lengths added along local x, y, z."}, "twist": {"$ref": "#/$defs/expr", "description": "Twist about local y, radians per unit."}, "bend": {"$ref": "#/$defs/expr", "description": "Bend in the local x-y plane, radians per unit along x."}
       }
     },
+    "sides": {
+      "type": "integer", "minimum": 3,
+      "description": "Flat faces around the axis (3 or more, a whole number, not an expression); r is then the circumradius. A smooth part `blend` rounds the facets: use `blend: 0` for sharp faces."
+    },
     "cone": {
       "type": "object", "additionalProperties": false, "required": ["a", "b", "r"],
-      "description": "Tapered capsule from a to b; r is one radius or [r_a, r_b].",
-      "properties": {"a": {"$ref": "#/$defs/point"}, "b": {"$ref": "#/$defs/point"}, "r": {"$ref": "#/$defs/vec"}, "shell": {"$ref": "#/$defs/expr", "description": "Hollow it: a shell this thick around its surface."}, "elongate": {"$ref": "#/$defs/vec", "description": "Stretch its middle: half lengths added along local x, y, z."}, "twist": {"$ref": "#/$defs/expr", "description": "Twist about local y, radians per unit."}, "bend": {"$ref": "#/$defs/expr", "description": "Bend in the local x-y plane, radians per unit along x."}}
+      "description": "Tapered capsule from a to b; r is one radius or [r_a, r_b]. With `sides` a frustum of flat faces and flat caps (r: [r, 0] is a pyramid).",
+      "properties": {"a": {"$ref": "#/$defs/point"}, "b": {"$ref": "#/$defs/point"}, "r": {"$ref": "#/$defs/vec"}, "sides": {"$ref": "#/$defs/sides"}, "shell": {"$ref": "#/$defs/expr", "description": "Hollow it: a shell this thick around its surface."}, "elongate": {"$ref": "#/$defs/vec", "description": "Stretch its middle: half lengths added along local x, y, z."}, "twist": {"$ref": "#/$defs/expr", "description": "Twist about local y, radians per unit."}, "bend": {"$ref": "#/$defs/expr", "description": "Bend in the local x-y plane, radians per unit along x."}}
     },
     "chain": {
       "type": "object", "additionalProperties": false, "required": ["pts", "r"],
       "properties": {
         "pts": {"type": "array", "items": {"$ref": "#/$defs/point"}, "minItems": 2},
+        "sides": {"$ref": "#/$defs/sides"},
         "r": {
           "description": "One radius per point, or an expression giving the list.",
           "anyOf": [{"type": "string"}, {"type": "array", "items": {"$ref": "#/$defs/expr"}, "minItems": 2}]
@@ -413,7 +418,7 @@
       "type": "object", "additionalProperties": false, "required": ["a", "b", "r"],
       "properties": {
         "a": {"$ref": "#/$defs/point"}, "b": {"$ref": "#/$defs/point"}, "r": {"$ref": "#/$defs/expr"},
-        "round": {"$ref": "#/$defs/expr"},
+        "round": {"$ref": "#/$defs/expr"}, "sides": {"$ref": "#/$defs/sides"},
         "shell": {"$ref": "#/$defs/expr", "description": "Hollow it: a shell this thick around its surface."}, "elongate": {"$ref": "#/$defs/vec", "description": "Stretch its middle: half lengths added along local x, y, z."}, "twist": {"$ref": "#/$defs/expr", "description": "Twist about local y, radians per unit."}, "bend": {"$ref": "#/$defs/expr", "description": "Bend in the local x-y plane, radians per unit along x."}
       }
     },
