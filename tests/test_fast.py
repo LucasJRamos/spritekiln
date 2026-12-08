@@ -122,6 +122,67 @@ def test_the_cache_never_mixes_backends(tmp_path, monkeypatch):
     assert cache.entry(spec, env, 0.0) != a
 
 
+WITHIN_LAYERS = '\n'.join(
+    f'      - material: red\n        {pattern}\n        within: [band]'
+    for pattern in (
+        'prims: [{sphere: {c: [0, 0.1, 0], r: 0.3}}]',
+        'stripes: {axis: y, period: 0.1, width: 0.05}',
+        'rings: {axis: y, period: 0.2, width: 0.1}',
+        'grid: {axes: [x, z], spacing: [0.12, 0.12], r: 0.04}',
+        'spots: {scale: 0.1, density: 0.5, seed: 2}',
+        'checker: {size: 0.1}',
+    )
+)
+# `when: false`: the band is never drawn (it would hide the column), but `within` still limits to its volume
+BAND_PART = (
+    '  band:\n    material: red\n    space: hips\n    when: false\n'
+    '    prims: [{box: {c: [0, 0.1, 0], half: [0.4, 0.15, 0.4]}}]\n'
+)
+
+
+def _within_spec(tmp_path, within):
+    from test_paint import SPEC
+
+    layers = WITHIN_LAYERS if within else WITHIN_LAYERS.replace('\n        within: [band]', '')
+    p = tmp_path / ('within.yaml' if within else 'plain.yaml')
+    p.write_text((SPEC % layers) + BAND_PART, encoding='utf-8')
+    return S.load(str(p))
+
+
+def test_within_same_pixels_both_backends(tmp_path, monkeypatch):
+    spec = _within_spec(tmp_path, True)
+    paint = {}
+    for name in ('numpy', 'numba'):
+        monkeypatch.setenv(backend.ENV, name)
+        paint[name] = pipeline.render_buffers(spec, rest_env(spec, 0.0), 0.0)[0].paint
+    monkeypatch.setenv(backend.ENV, 'numpy')
+    plain = _within_spec(tmp_path, False)
+    unlimited = pipeline.render_buffers(plain, rest_env(plain, 0.0), 0.0)[0].paint
+    column_layers = range(6)  # the column's six layers come first
+    painted = np.isin(paint['numpy'], column_layers).sum()
+    assert 0 < painted < np.isin(unlimited, column_layers).sum()  # `within` took paint away, it did not remove it all
+    assert (paint['numpy'] == paint['numba']).mean() >= 0.999
+
+
+def test_within_is_not_in_the_ir(tmp_path):
+    """The IR holds geometry only: paint is evaluated on the hits, so a layer's `within` reaches the backends and
+    the mesh export through `layer.mask`, and the compiled scene is the same with or without it."""
+    from spritekiln.render import Scene
+    from spritekiln.rig import build
+    from spritekiln.scene_ir import compile_scene
+
+    irs, built = [], []
+    for within in (True, False):
+        spec = _within_spec(tmp_path, within)
+        groups, _ = build(spec, rest_env(spec, 0.0))
+        built.append(next(g for g in groups if g.name == 'column'))
+        irs.append(compile_scene(Scene(groups, 0.0)))
+    assert all(np.array_equal(a, b) for a, b in zip(*irs, strict=True))
+    pts = np.random.default_rng(1).uniform(-0.7, 0.7, (2000, 3))
+    limited, plain = (g.paint[5].mask(pts, pts) for g in built)  # the checker, with and without `within`
+    assert limited.any() and limited.sum() < plain.sum()
+
+
 def test_render_uses_one_process_with_numba(tmp_path, monkeypatch):
     monkeypatch.setenv(backend.ENV, 'numba')
     notes = []

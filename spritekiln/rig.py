@@ -404,6 +404,34 @@ def _prims(ctx, part_name, part, space, m, prim_list, where_base):
     return out
 
 
+def _within(ctx, names, m, where):
+    """The volume of the primitives of the parts a layer's `within` names (paint.volume, in model space)."""
+    parts = ctx.spec['parts']
+    if not isinstance(names, list) or not names or not all(isinstance(n, str) for n in names):
+        raise ExprError(f'{where}.within: a non-empty list of part names, like [shell, rim]')
+    prims = []
+    for n in names:
+        twin = n[:-2] + '_R'
+        key = twin if m and n.endswith('_L') and twin in parts else n  # the _R twin limits itself to its side
+        if key not in parts:
+            raise ExprError(f'{where}.within: unknown part "{n}" (parts: {", ".join(parts)})')
+        ref = parts[key]
+        plist = ref.get('prims') or []
+        if any(isinstance(p, dict) and 'arc' in p for p in plist):
+            raise ExprError(f'{where}.within: part "{key}" is an arc (a smear): it has no volume to limit to')
+        ref_m = ref.get('_mirror', False)
+        old = ctx.side(ref_m)
+        try:
+            space = ctx.frame(ref.get('space', 'root'), f'parts.{key}.space')
+            built = _prims(ctx, key, ref, space, ref_m, plist, f'{where}.within[{key}].prims')
+        finally:
+            ctx.env['sx'] = old
+        prims += [p for p in built if not isinstance(p, tuple)]
+    from . import paint as P
+
+    return P.volume(prims)
+
+
 def _paint(ctx, part_name, part, space, m, where):
     """The part's `paint:` layers (paint.Layer), in order (later ones win)."""
     from . import paint as P
@@ -441,6 +469,8 @@ def _paint(ctx, part_name, part, space, m, where):
                 mask = P.spots(float(v('scale', 0.1)), float(v('density', 0.3)), int(v('seed', 0)))
             else:
                 mask = P.checker(float(v('size', 0.1)))
+        if 'within' in item:
+            mask = P.restrict(mask, _within(ctx, item['within'], m, w))
         if thin is not None:
             ctx.thin(thin * us, f'{w}.{kind}', 'width', us)
         out.append(P.Layer(item['material'], mask, item.get('edge', False), thin))

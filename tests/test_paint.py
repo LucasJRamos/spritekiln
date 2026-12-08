@@ -105,6 +105,89 @@ def test_emissive_paint_glows_in_the_emissive_map(tmp_path):
     assert (_frame(spec, 0.0).emissive[..., 3] > 0).sum() > 5
 
 
+BAND = '  band:\n    material: red\n    space: hips\n    prims: [{box: {c: [0, 0.1, 0], half: [0.4, 0.15, 0.4]}}]\n'
+BAND_C, BAND_HALF = np.array([0.0, 0.1, 0.0]), np.array([0.4, 0.15, 0.4])  # in the column's space (hips)
+
+
+def _within_spec(tmp_path, pattern, within='[band]'):
+    layer = f'      - material: red\n        {pattern}\n'
+    if within is not None:
+        layer += f'        within: {within}\n'
+    p = tmp_path / 'within.yaml'
+    p.write_text((SPEC % layer.rstrip('\n')) + BAND, encoding='utf-8')
+    return S.load(str(p))
+
+
+def _column_points(spec):
+    """Random model-space points and their coordinates in the column's space, plus the column's first layer."""
+    from spritekiln.rig import build
+
+    g = next(g for g in build(spec, rest_env(spec, 0.0))[0] if g.name == 'column')
+    o, R, s = g.frame
+    P = np.random.default_rng(0).uniform(-0.7, 0.7, (6000, 3))
+    return P, ((P - o) @ R) / s, g.paint[0]
+
+
+def _assert_limited_to_band(tmp_path, pattern):
+    spec = _within_spec(tmp_path, pattern)
+    P, q, limited = _column_points(spec)
+    plain = _column_points(_within_spec(tmp_path, pattern, None))[2].mask(P, q)
+    inside = (np.abs(q - BAND_C) <= BAND_HALF).all(1)
+    got = limited.mask(P, q)
+    assert plain[inside].any() and plain[~inside].any()  # the pattern alone covers both sides of the border
+    assert got[inside].any()  # still painted inside
+    assert not got[~inside].any()  # and nothing outside the parts named in `within`
+    assert np.array_equal(got, plain & inside)  # cut at the border, not shifted
+
+
+def test_within_prims_layer(tmp_path):
+    _assert_limited_to_band(tmp_path, 'prims: [{sphere: {c: [0, 0.1, 0], r: 0.45}}]')
+
+
+def test_within_stripes(tmp_path):
+    _assert_limited_to_band(tmp_path, 'stripes: {axis: y, period: 0.1, width: 0.05}')
+
+
+def test_within_rings(tmp_path):
+    _assert_limited_to_band(tmp_path, 'rings: {axis: y, period: 0.2, width: 0.1}')
+
+
+def test_within_grid(tmp_path):
+    _assert_limited_to_band(tmp_path, 'grid: {axes: [x, z], spacing: [0.12, 0.12], r: 0.04}')
+
+
+def test_within_spots(tmp_path):
+    _assert_limited_to_band(tmp_path, 'spots: {scale: 0.1, density: 0.5, seed: 2}')
+
+
+def test_within_checker(tmp_path):
+    _assert_limited_to_band(tmp_path, 'checker: {size: 0.1}')
+
+
+def test_no_within_is_the_bare_pattern(tmp_path):
+    from spritekiln import paint
+
+    P, q, layer = _column_points(_within_spec(tmp_path, 'checker: {size: 0.1}', None))
+    assert np.array_equal(layer.mask(P, q), paint.checker(0.1)(P, q))
+
+
+def test_within_unknown_part_is_named(tmp_path):
+    errors, _ = S.check(_within_spec(tmp_path, 'checker: {size: 0.1}', '[band, ghost]'))
+    assert any('parts.column.paint[0].within' in e and '"ghost"' in e for e in errors)
+
+
+def test_within_empty_or_not_a_list(tmp_path):
+    for within in ('[]', 'band', '{band: 1}', '[3]'):
+        errors, _ = S.check(_within_spec(tmp_path, 'checker: {size: 0.1}', within))
+        assert any('parts.column.paint[0].within' in e for e in errors), within
+
+
+def test_within_one_pattern_still_required(tmp_path):
+    pattern = 'checker: {size: 0.1}\n        stripes: {axis: y, period: 0.1, width: 0.05}'
+    errors, _ = S.check(_within_spec(tmp_path, pattern))
+    assert any('parts.column.paint[0]: a paint layer is a material plus one of' in e for e in errors)
+
+
 def test_paint_mistakes(tmp_path):
     errors, _ = S.check(_spec(tmp_path, '      - material: gold\n        rings: {axis: y, at: [0.1], width: 0.1}'))
     assert any('parts.column.paint[0].material: unknown material "gold"' in e for e in errors)
