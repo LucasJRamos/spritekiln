@@ -298,14 +298,40 @@ def _profile(ctx, a, where, m, us):
     return bezier_path(pts)
 
 
+SIDES_KINDS = ('cone', 'cylinder', 'chain')  # the primitives `sides` facets
+
+
+def _sides(a, kind, w, ctx, part, where_base, part_name):
+    """The `sides` of a primitive mapping (0 when absent): a whole number of at least 3, written as a number (not
+    an expression), on a primitive that can be faceted. A smooth `blend` on the part rounds the facets: a note."""
+    if not isinstance(a, dict) or 'sides' not in a:
+        return 0
+    n = a['sides']
+    if kind not in SIDES_KINDS:
+        raise ExprError(f'{w}.sides: a {kind} has no sides to set (`sides` facets {", ".join(SIDES_KINDS)})')
+    if isinstance(n, bool) or not isinstance(n, int) or n < 3:
+        raise ExprError(f'{w}.sides: {n!r} is not a whole number of at least 3 (a {kind} needs 3 or more flat faces)')
+    if ctx.notes is not None and where_base == f'parts.{part_name}.prims':
+        mode, k, _, _ = _blend(part.get('blend', 0.0), f'parts.{part_name}.blend')
+        if mode == SMOOTH and k > 0:
+            ctx.notes.append(
+                f'{w}.sides: the part blends its primitives (blend {k:g}), which rounds the facets: '
+                'use `blend: 0` for sharp faces'
+            )
+    return n
+
+
 def _prims(ctx, part_name, part, space, m, prim_list, where_base):
     out = []
     us = space.uscale
+    # which way the polygon of a faceted shape faces: the part's up, then its z when the axis runs along up
+    facing = (space.R @ np.array([0, 1.0, 0]), space.R @ np.array([0, 0, 1.0]))
     for i, pr in enumerate(prim_list):
         if not isinstance(pr, dict) or len(pr) != 1:
             raise ExprError(f'{where_base}[{i}]: each prim is a one-key mapping like {{sphere: {{...}}}}')
         kind, a = next(iter(pr.items()))
         w = f'{where_base}[{i}].{kind}'
+        sides = _sides(a, kind, w, ctx, part, where_base, part_name)
         P = lambda key, d=None, a=a, w=w: ctx.point(a.get(key, d), space, f'{w}.{key}', m)  # noqa: E731
         V = lambda key, d=None, vec=False, a=a, w=w: ctx.val(a.get(key, d), f'{w}.{key}', m and vec, vec=vec)  # noqa: E731
 
@@ -351,17 +377,17 @@ def _prims(ctx, part_name, part, space, m, prim_list, where_base):
         elif kind == 'cone':
             r = V('r')
             r1, r2 = (float(r[0]), float(r[1])) if np.ndim(r) else (float(r), float(r))
-            out.append(round_cone(P('a'), P('b'), r1 * us, r2 * us))
+            out.append(round_cone(P('a'), P('b'), r1 * us, r2 * us, sides, facing))
         elif kind == 'chain':
             pts = [ctx.point(p, space, f'{w}.pts[{j}]', m) for j, p in enumerate(a['pts'])]
             rs = [float(x) * us for x in ctx.val(a['r'], w + '.r')]
             for j in range(len(pts) - 1):
-                out.append(round_cone(pts[j], pts[j + 1], rs[j], rs[j + 1]))
+                out.append(round_cone(pts[j], pts[j + 1], rs[j], rs[j + 1], sides, facing))
         elif kind == 'box':
             half = np.abs(np.asarray(V('half', vec=True), float)) * space.s
             out.append(box(P('c'), half, rotm(), float(V('round', 0.0))))
         elif kind == 'cylinder':
-            out.append(cylinder(P('a'), P('b'), float(V('r')) * us, float(V('round', 0.0))))
+            out.append(cylinder(P('a'), P('b'), float(V('r')) * us, float(V('round', 0.0)), sides, facing))
         elif kind == 'torus':
             out.append(torus(P('c'), float(V('R')) * us, float(V('r')) * us, rotm()))
         elif kind == 'tri':
