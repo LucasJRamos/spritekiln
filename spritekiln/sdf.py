@@ -59,7 +59,10 @@ def rot_z(a):
     return np.array([[c, -s, 0], [s, c, 0], [0, 0, 1]])
 
 
-def sphere(c, r):
+def sphere(c, r, sides=0, rings=0, R=None):
+    """A ball. `sides` >= 3 makes it a polyhedron instead: see `ellipsoid` (R turns its poles and faces)."""
+    if sides:
+        return ellipsoid(c, np.full(3, float(r)), R, sides, rings)
     c = np.asarray(c, float)
 
     def f(p):
@@ -70,10 +73,52 @@ def sphere(c, r):
     return f
 
 
-def ellipsoid(c, r, R=None):
-    """R: rotation matrix (local->world). Approximate (iq) distance."""
+def facet_planes(n, rings):
+    """(normals (F, 3), offsets (F,)) of the faces of the polyhedron inscribed in the unit sphere: `n` longitudes
+    and `rings` latitude bands from pole to pole (F = n * rings). Its corners lie on the sphere at the latitudes
+    of the bands and at longitudes (2k + 1) pi / n; a band's face is flat (a trapezoid, a triangle at a pole).
+    The poles are along local y and the faces are centred on longitudes 2 pi k / n from +z towards +x, a set
+    that is symmetric about z (an automatic _R twin is the mirror image of its _L source)."""
+    phi = -np.pi / 2 + np.pi * np.arange(rings + 1) / rings
+    rho, y = np.cos(phi) * np.cos(np.pi / n), np.sin(phi)  # the middle of a ring's chord, out and up
+    dr, dy = np.diff(rho), np.diff(y)
+    ln = np.sqrt(dr * dr + dy * dy)
+    nr, ny = dy / ln, -dr / ln  # the band's outward normal in the (out, up) half-plane
+    off = nr * rho[:-1] + ny * y[:-1]
+    lam = 2.0 * np.pi * np.arange(n) / n
+    nrm = np.stack(
+        [nr[:, None] * np.sin(lam), np.repeat(ny[:, None], n, 1), nr[:, None] * np.cos(lam)],
+        -1,
+    )
+    return nrm.reshape(-1, 3), np.repeat(off, n)
+
+
+def _facet_ellipsoid(c, r, R, n, rings):
+    """The polyhedron of `facet_planes`, scaled by r along its local axes. The distance is the largest of the
+    distances to its planes, each measured in the scaled space (normal / r, then normalised): exact inside, never
+    more than the real one outside, so it needs no `lipschitz` correction even for a 1:3 stretch."""
+    nrm, off = facet_planes(n, rings)
+    g = nrm / r
+    scale = np.sqrt((g * g).sum(-1))
+    gu, hu = g / scale[:, None], off / scale
+    Rm = np.eye(3) if R is None else np.asarray(R, float)
+
+    def f(p):
+        return ((p - c) @ Rm @ gu.T - hu).max(-1)
+
+    f.bound = (c, float(r.max()))
+    planes = tuple(float(x) for x in np.column_stack([nrm, off]).ravel())
+    f.ir = (ELLIPSOID, _ir(c, r) + _r9(R) + (float(n), float(rings)) + planes)
+    return f
+
+
+def ellipsoid(c, r, R=None, sides=0, rings=0):
+    """R: rotation matrix (local->world). Approximate (iq) distance. `sides` >= 3 makes it a polyhedron of that many
+    longitudes and `rings` latitude bands (default n // 2, at least 2) with its corners on the ellipsoid."""
     c = np.asarray(c, float)
     r = np.asarray(r, float)
+    if sides:
+        return _facet_ellipsoid(c, r, R, int(sides), int(rings) or max(2, int(sides) // 2))
     Rt = None if R is None else np.asarray(R).T
 
     def f(p):
@@ -85,17 +130,75 @@ def ellipsoid(c, r, R=None):
         return k0 * (k0 - 1.0) / np.maximum(k1, 1e-9)
 
     f.bound = (c, r.max())
-    f.ir = (ELLIPSOID, _ir(c, r) + _r9(R))  # q = (p - c) @ R
+    f.ir = (ELLIPSOID, _ir(c, r) + _r9(R) + (0.0,))  # q = (p - c) @ R; then the facet count (0: smooth)
     return f
 
 
-def round_cone(a, b, r1, r2):
+def facet_basis(ax, facing=None):
+    """(u, v): unit vectors across the unit axis `ax`, the frame of a faceted shape's polygon. `u` is the
+    direction of `facing[0]` (the part's up) seen from the axis, or of `facing[1]` when the axis runs along it;
+    `v = ax x u`. Faces sit at angles 2 pi k / N from u, a set that is symmetric about u: an automatic _R twin
+    (mirrored x, the same up) is the mirror image of its _L source."""
+    up, alt = ((0.0, 1.0, 0.0), (0.0, 0.0, 1.0)) if facing is None else facing
+    for ref in (up, alt, (1.0, 0.0, 0.0)):
+        ref = np.asarray(ref, float)
+        u = ref - (ref @ ax) * ax
+        n = float(np.sqrt(u @ u))
+        if n > 1e-3:
+            u = u / n
+            return u, cross3(ax, u)
+    raise ValueError('a faceted shape needs an axis')
+
+
+def _ngon(qx, qy, r, n):
+    """Exact signed distance in a plane to a regular n-gon of circumradius r centred on the origin, with a face
+    normal along +x (the point is folded into the sector of its nearest face)."""
+    an = np.pi / n
+    bn = _mod(np.arctan2(qy, qx) + an, 2.0 * an) - an
+    rho = np.sqrt(qx * qx + qy * qy)
+    px, py = rho * np.cos(bn), rho * np.abs(np.sin(bn))
+    dx = px - r * np.cos(an)
+    dy = np.maximum(py - r * np.sin(an), 0.0)
+    ox = np.maximum(dx, 0.0)
+    return np.sqrt(ox * ox + dy * dy) + np.minimum(dx, 0.0)
+
+
+def _facet_cone(a, b, r1, r2, sides, facing):
+    """A frustum of `sides` flat faces and two flat caps (r2 = 0: a pyramid); r1, r2 are circumradii. The distance
+    is the largest of the planes' distances: exact inside, a lower bound outside (safe for ray marching)."""
+    ba = b - a
+    length = float(np.sqrt(ba @ ba))
+    ax = ba / length
+    u, v = facet_basis(ax, facing)
+    ca = np.cos(np.pi / sides)
+    slope = ca * (r2 - r1) / length
+    inv = 1.0 / np.sqrt(1.0 + slope * slope)
+    ang = 2.0 * np.pi * np.arange(sides) / sides
+    cs, sn = np.cos(ang), np.sin(ang)
+
+    def f(p):
+        pa = p - a
+        s, qx, qy = pa @ ax, pa @ u, pa @ v
+        rad = r1 + (r2 - r1) * s / length
+        side = (qx[:, None] * cs + qy[:, None] * sn - ca * rad[:, None]).max(-1) * inv
+        return np.maximum(np.maximum(-s, s - length), side)
+
+    f.bound = ((a + b) / 2, length / 2 + max(r1, r2))
+    f.ir = (CONE, _ir(a, b, r1, r2, float(sides), u, v))
+    return f
+
+
+def round_cone(a, b, r1, r2, sides=0, facing=None):
+    """A tapered capsule. `sides` >= 3 makes it a frustum of that many flat faces and flat caps instead (r1, r2 are
+    then the circumradii; `facing` = (up, alt) orients the polygon, see facet_basis)."""
     a = np.asarray(a, float)
     b = np.asarray(b, float)
     ba = b - a
     l2 = float(ba @ ba)
     if l2 < 1e-10:
         return sphere(a, max(r1, r2))
+    if sides:
+        return _facet_cone(a, b, r1, r2, int(sides), facing)
     rr = r1 - r2
     a2 = l2 - rr * rr
     il2 = 1.0 / l2
@@ -117,7 +220,7 @@ def round_cone(a, b, r1, r2):
         return out
 
     f.bound = ((a + b) / 2, np.sqrt(l2) / 2 + max(r1, r2))
-    f.ir = (CONE, _ir(a, b, r1, r2))
+    f.ir = (CONE, _ir(a, b, r1, r2, 0.0))
     return f
 
 
@@ -174,12 +277,28 @@ def box(c, half, R=None, round_=0.0):
     return f
 
 
-def cylinder(a, b, r, round_=0.0):
-    """Capped cylinder between a and b (optionally rounded edges)."""
+def cylinder(a, b, r, round_=0.0, sides=0, facing=None):
+    """Capped cylinder between a and b (optionally rounded edges). `sides` >= 3 makes it a prism of that many flat
+    faces (r is then the circumradius; `round_` still rounds the rims of the two caps)."""
     a = np.asarray(a, float)
     b = np.asarray(b, float)
     ba = b - a
     baba = float(ba @ ba)
+    if sides:
+        length = float(np.sqrt(baba))
+        ax = ba / length
+        u, v = facet_basis(ax, facing)
+
+        def g(p):
+            pa = p - a
+            wx = _ngon(pa @ u, pa @ v, r, int(sides)) + round_
+            wz = np.abs(pa @ ax - length / 2) - (length / 2 - round_)
+            o0, o1 = np.maximum(wx, 0.0), np.maximum(wz, 0.0)
+            return np.minimum(np.maximum(wx, wz), 0.0) + np.sqrt(o0 * o0 + o1 * o1) - round_
+
+        g.bound = ((a + b) / 2, length / 2 + r)
+        g.ir = (CYLINDER, _ir(a, b, r, round_, float(sides), u, v))
+        return g
 
     def f(p):
         pa = p - a
@@ -191,7 +310,7 @@ def cylinder(a, b, r, round_=0.0):
         return np.sign(d) * np.sqrt(np.abs(d)) / baba - round_
 
     f.bound = ((a + b) / 2, np.sqrt(baba) / 2 + r)
-    f.ir = (CYLINDER, _ir(a, b, r, round_))
+    f.ir = (CYLINDER, _ir(a, b, r, round_, 0.0))
     return f
 
 

@@ -296,12 +296,12 @@ Primitives (each item is a one-key mapping):
 
 | type | fields |
 |---|---|
-| `sphere` | `c, r` |
-| `ellipsoid` | `c, r: [rx, ry, rz], rot: [x, y, z]` or `align: [p0, p1]` (z axis from p0 to p1) |
-| `cone` | `a, b, r: [r1, r2]` (tapered capsule: limbs, horns, claws) |
-| `chain` | `pts: [...], r: [...]` (a run of cones through every point; for a smooth curve prefer `tube`) |
+| `sphere` | `c, r, sides` (with `sides` a polyhedron: see "Faceted shapes") |
+| `ellipsoid` | `c, r: [rx, ry, rz], rot: [x, y, z]` or `align: [p0, p1]` (z axis from p0 to p1), `sides` (see "Faceted shapes") |
+| `cone` | `a, b, r: [r1, r2], sides` (tapered capsule: limbs, horns, claws; with `sides` see "Faceted shapes") |
+| `chain` | `pts: [...], r: [...], sides` (a run of cones through every point; for a smooth curve prefer `tube`) |
 | `box` | `c, half: [hx, hy, hz], rot, round` (blades, armour, props) |
-| `cylinder` | `a, b, r, round` |
+| `cylinder` | `a, b, r, round, sides` (with `sides` a prism: see "Faceted shapes") |
 | `torus` | `c, R, r, rot` (rings, halos, chains) |
 | `tri` | `a, b, c, th` |
 | `membrane` | `hub, ring: [...], th, scallop: [idx...], scallop_depth, fill_root` (wings, capes, sails) |
@@ -310,6 +310,22 @@ Primitives (each item is a one-key mapping):
 | `revolve` | `c, rot, align, profile, offset, angle: [a0, a1]`: a cross-section turned about local y (helmets, hat crowns, hoods, bottles, bells); `angle` (radians from local +z towards +x) for a partial turn (a collar open at the front) |
 | `tube` | `pts: [...], r` or `r: [start, end]`: a smooth round tube (horns, tails, straps, hair locks); see below |
 | `plane` | `n, at` or `n, c`: **only under `cut:`**; removes the side `n` points to, from the plane at distance `at` along `n` (normalised first) or through `c` (the hem of a cape, an open front) |
+
+**Faceted shapes** (`sides`): `cone`, `cylinder` and `chain` take `sides: N` (a whole number, 3 or more, written
+as a number, not an expression) and become flat-faced: a `cone` is a frustum of N faces with flat caps, and
+`r: [r1, 0]` makes a pyramid; a `cylinder` is a prism (its `round` still rounds the rims of the caps); every
+segment of a `chain` is such a frustum. `r` is then the **circumradius** (the corners' distance from the axis).
+One face looks up (the part's y axis seen from the primitive's axis, its z when the axis runs along y), so a
+square pyramid on a vertical axis has its faces towards x and z, and an automatic `_R` twin is the mirror image.
+A `sphere` or `ellipsoid` with `sides: N` (or `sides: [N, rings]`) is a polyhedron of N longitudes and `rings`
+latitude bands from pole to pole (a whole number of at least 2; by default N // 2, at least 2: `sides: 4` is a
+square bipyramid, `sides: 8` a faceted ball) with its corners on the ball; the poles run along the part's local y
+(the ellipsoid's, after `rot`/`align`), faces are centred on the longitudes 2 pi k / N from local +z, and an
+ellipsoid stretches it by `r`. The distance is the largest distance to the faces' planes, measured in the stretched
+space: it never needs a Lipschitz correction. `torus` and `revolve` have no `sides` yet.
+`sides` on any other primitive is an error. A smooth `blend` on the part rounds the facets (`validate` warns):
+give the part `blend: 0`, or a `chamfer`/`stairs` join, for sharp faces. The distance of a frustum is the largest
+distance to its planes: exact inside, never more than the real one outside.
 
 **The local frame** of `ellipsoid`, `box`, `torus`, `extrude`, `revolve`: `align: [p0, p1]` points local z from p0
 to p1 (otherwise the part's space), then `rot` turns it further (Euler radians, applied after `align`). So a

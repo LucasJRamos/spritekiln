@@ -105,16 +105,20 @@ def base(code, P, o, x, y, z):
     if code == SPHERE:
         dx, dy, dz = x - P[o], y - P[o + 1], z - P[o + 2]
         return math.sqrt(dx * dx + dy * dy + dz * dz) - P[o + 3]
-    if code == ELLIPSOID:  # c, r, R
+    if code == ELLIPSOID:  # c, r, R, sides (0: smooth; else rings, then each face's normal and offset)
         px, py, pz = x - P[o], y - P[o + 1], z - P[o + 2]
         qx = px * P[o + 6] + py * P[o + 9] + pz * P[o + 12]
         qy = px * P[o + 7] + py * P[o + 10] + pz * P[o + 13]
         qz = px * P[o + 8] + py * P[o + 11] + pz * P[o + 14]
         rx, ry, rz = P[o + 3], P[o + 4], P[o + 5]
+        if P[o + 15] > 0:
+            return _facet_ellipsoid(P, o, qx, qy, qz)
         k0 = math.sqrt((qx / rx) ** 2 + (qy / ry) ** 2 + (qz / rz) ** 2)
         k1 = math.sqrt((qx / (rx * rx)) ** 2 + (qy / (ry * ry)) ** 2 + (qz / (rz * rz)) ** 2)
         return k0 * (k0 - 1.0) / max(k1, 1e-9)
-    if code == CONE:  # a, b, r1, r2
+    if code == CONE:  # a, b, r1, r2, sides (0: round; else the polygon's u and v)
+        if P[o + 8] > 0:
+            return _facet_cone(P, o, x, y, z)
         ax, ay, az, bx, by, bz = P[o], P[o + 1], P[o + 2], P[o + 3], P[o + 4], P[o + 5]
         r1, r2 = P[o + 6], P[o + 7]
         bax, bay, baz = bx - ax, by - ay, bz - az
@@ -144,7 +148,9 @@ def base(code, P, o, x, y, z):
         dx, dy, dz = abs(qx) - (P[o + 3] - rd), abs(qy) - (P[o + 4] - rd), abs(qz) - (P[o + 5] - rd)
         ox, oy, oz = max(dx, 0.0), max(dy, 0.0), max(dz, 0.0)
         return math.sqrt(ox * ox + oy * oy + oz * oz) + min(max(dx, max(dy, dz)), 0.0) - rd
-    if code == CYLINDER:  # a, b, r, round
+    if code == CYLINDER:  # a, b, r, round, sides (0: round; else the polygon's u and v)
+        if P[o + 8] > 0:
+            return _facet_prism(P, o, x, y, z)
         ax, ay, az, bx, by, bz = P[o], P[o + 1], P[o + 2], P[o + 3], P[o + 4], P[o + 5]
         r, rd = P[o + 6], P[o + 7]
         bax, bay, baz = bx - ax, by - ay, bz - az
@@ -190,6 +196,74 @@ def base(code, P, o, x, y, z):
             d = min(d, dist - (r0 + (r1 - r0) * (i + t) / ns))
         return d
     return _triangle(P, o, x, y, z)
+
+
+@njit(cache=True)
+def _mod(x, y):
+    return x - y * math.floor(x / y)
+
+
+@njit(cache=True)
+def _ngon(qx, qy, r, n):
+    """sdf._ngon: signed distance to a regular n-gon of circumradius r with a face normal along +x."""
+    an = math.pi / n
+    bn = _mod(math.atan2(qy, qx) + an, 2.0 * an) - an
+    rho = math.sqrt(qx * qx + qy * qy)
+    px, py = rho * math.cos(bn), rho * abs(math.sin(bn))
+    dx = px - r * math.cos(an)
+    dy = max(py - r * math.sin(an), 0.0)
+    ox = max(dx, 0.0)
+    return math.sqrt(ox * ox + dy * dy) + min(dx, 0.0)
+
+
+@njit(cache=True)
+def _facet_cone(P, o, x, y, z):
+    """sdf._facet_cone: a, b, r1, r2, sides, u, v; the largest distance to the frustum's planes."""
+    ax, ay, az = P[o], P[o + 1], P[o + 2]
+    bax, bay, baz = P[o + 3] - ax, P[o + 4] - ay, P[o + 5] - az
+    r1, r2, n = P[o + 6], P[o + 7], P[o + 8]
+    length = math.sqrt(bax * bax + bay * bay + baz * baz)
+    pax, pay, paz = x - ax, y - ay, z - az
+    s = pax * (bax / length) + pay * (bay / length) + paz * (baz / length)
+    qx = pax * P[o + 9] + pay * P[o + 10] + paz * P[o + 11]
+    qy = pax * P[o + 12] + pay * P[o + 13] + paz * P[o + 14]
+    ca = math.cos(math.pi / n)
+    slope = ca * (r2 - r1) / length
+    rad = r1 + (r2 - r1) * s / length
+    side = -1e30
+    for i in range(int(n)):
+        ang = 2.0 * math.pi * i / n
+        side = max(side, qx * math.cos(ang) + qy * math.sin(ang) - ca * rad)
+    return max(max(-s, s - length), side / math.sqrt(1.0 + slope * slope))
+
+
+@njit(cache=True)
+def _facet_ellipsoid(P, o, qx, qy, qz):
+    """sdf._facet_ellipsoid: the largest distance to the faces' planes, each in the space scaled by r."""
+    rx, ry, rz = P[o + 3], P[o + 4], P[o + 5]
+    best = -1e30
+    for i in range(int(P[o + 15]) * int(P[o + 16])):
+        s = o + 17 + 4 * i
+        gx, gy, gz = P[s] / rx, P[s + 1] / ry, P[s + 2] / rz
+        best = max(best, (qx * gx + qy * gy + qz * gz - P[s + 3]) / math.sqrt(gx * gx + gy * gy + gz * gz))
+    return best
+
+
+@njit(cache=True)
+def _facet_prism(P, o, x, y, z):
+    """sdf.cylinder with sides: a, b, r, round, sides, u, v; the polygon extruded along the axis."""
+    ax, ay, az = P[o], P[o + 1], P[o + 2]
+    bax, bay, baz = P[o + 3] - ax, P[o + 4] - ay, P[o + 5] - az
+    rd = P[o + 7]
+    length = math.sqrt(bax * bax + bay * bay + baz * baz)
+    pax, pay, paz = x - ax, y - ay, z - az
+    s = pax * (bax / length) + pay * (bay / length) + paz * (baz / length)
+    qx = pax * P[o + 9] + pay * P[o + 10] + paz * P[o + 11]
+    qy = pax * P[o + 12] + pay * P[o + 13] + paz * P[o + 14]
+    wx = _ngon(qx, qy, P[o + 6], P[o + 8]) + rd
+    wz = abs(s - length / 2) - (length / 2 - rd)
+    o0, o1 = max(wx, 0.0), max(wz, 0.0)
+    return min(max(wx, wz), 0.0) + math.sqrt(o0 * o0 + o1 * o1) - rd
 
 
 @njit(cache=True)
