@@ -404,7 +404,7 @@
     "cone": {
       "type": "object", "additionalProperties": false, "required": ["a", "b", "r"],
       "description": "Tapered capsule from a to b; r is one radius or [r_a, r_b]. With `sides` a frustum of flat faces and flat caps (r: [r, 0] is a pyramid).",
-      "properties": {"a": {"$ref": "#/$defs/point"}, "b": {"$ref": "#/$defs/point"}, "r": {"$ref": "#/$defs/vec"}, "sides": {"$ref": "#/$defs/sides"},"shell": {"$ref": "#/$defs/expr", "description": "Hollow it: a shell this thick around its surface."}, "elongate": {"$ref": "#/$defs/vec", "description": "Stretch its middle: half lengths added along local x, y, z."}, "twist": {"$ref": "#/$defs/expr", "description": "Twist about local y, radians per unit."}, "bend": {"$ref": "#/$defs/expr", "description": "Bend in the local x-y plane, radians per unit along x."}}
+      "properties": {"a": {"$ref": "#/$defs/point"}, "b": {"$ref": "#/$defs/point"}, "r": {"$ref": "#/$defs/vec"}, "sides": {"$ref": "#/$defs/sides"}, "shell": {"$ref": "#/$defs/expr", "description": "Hollow it: a shell this thick around its surface."}, "elongate": {"$ref": "#/$defs/vec", "description": "Stretch its middle: half lengths added along local x, y, z."}, "twist": {"$ref": "#/$defs/expr", "description": "Twist about local y, radians per unit."}, "bend": {"$ref": "#/$defs/expr", "description": "Bend in the local x-y plane, radians per unit along x."}}
     },
     "chain": {
       "type": "object", "additionalProperties": false, "required": ["pts", "r"],
