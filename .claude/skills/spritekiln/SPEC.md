@@ -395,6 +395,10 @@ place from frame to frame; an `_R` twin gets them mirrored):
 | `spots` | `scale`, `density` (about the share of the surface painted), `seed`: noise blotches (moss, stains, freckles) |
 | `checker` | `size` |
 
+Any layer may add `within: [part, ...]`: the layer then paints only inside the volume of those parts' primitives
+(the pattern cut at their border, not shifted). A checker only on a shell part: `checker: {size: 0.1}` plus
+`within: [shell]`. Unknown part names, an empty list or a non-list are errors.
+
 A painted pixel keeps the part's light (normal, shadow, occlusion) and takes the paint material's ramp, outline
 colour, emissive flag and pixel count in `review`. `edge: true` lines use the paint material's `line_band`.
 `validate` warns when a stripe, ring or dot is narrower than one pixel.

@@ -340,6 +340,7 @@
           "properties": {
             "material": {"type": "string"},
             "edge": {"type": "boolean", "description": "A 1 px line where this paint meets the rest of the part."},
+            "within": {"type": "array", "items": {"type": "string"}, "minItems": 1, "description": "Limit the layer to the volume of these parts' primitives: the pattern (or `prims` volume) intersected with them."},
             "prims": {"type": "array", "items": {"$ref": "#/$defs/prim"}, "description": "A volume: the surface inside these primitives is painted."},
             "stripes": {"$ref": "#/$defs/paint_bands"},
             "rings": {"$ref": "#/$defs/paint_bands"},

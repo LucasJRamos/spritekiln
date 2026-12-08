@@ -94,6 +94,12 @@ def volume(prims):
     return lambda p, q: np.min([f(p) for f in prims], 0) <= 0
 
 
+def restrict(mask, region):
+    """`mask` limited to `region` (both `(p_model, q_local) -> bool per point`): the pattern cut at the volume's
+    border, never shifted by it."""
+    return lambda p, q: mask(p, q) & region(p, q)
+
+
 def surface(scene, cam, samples):
     """The paint layer that colours each sample's hit: its index in the order of the groups' `paint` lists, all
     groups together (paint.layers_of); -1 for none."""
