@@ -296,8 +296,8 @@ Primitives (each item is a one-key mapping):
 
 | type | fields |
 |---|---|
-| `sphere` | `c, r` |
-| `ellipsoid` | `c, r: [rx, ry, rz], rot: [x, y, z]` or `align: [p0, p1]` (z axis from p0 to p1) |
+| `sphere` | `c, r, sides` (with `sides` a polyhedron: see "Faceted shapes") |
+| `ellipsoid` | `c, r: [rx, ry, rz], rot: [x, y, z]` or `align: [p0, p1]` (z axis from p0 to p1), `sides` (see "Faceted shapes") |
 | `cone` | `a, b, r: [r1, r2], sides` (tapered capsule: limbs, horns, claws; with `sides` see "Faceted shapes") |
 | `chain` | `pts: [...], r: [...], sides` (a run of cones through every point; for a smooth curve prefer `tube`) |
 | `box` | `c, half: [hx, hy, hz], rot, round` (blades, armour, props) |
@@ -317,6 +317,12 @@ as a number, not an expression) and become flat-faced: a `cone` is a frustum of 
 segment of a `chain` is such a frustum. `r` is then the **circumradius** (the corners' distance from the axis).
 One face looks up (the part's y axis seen from the primitive's axis, its z when the axis runs along y), so a
 square pyramid on a vertical axis has its faces towards x and z, and an automatic `_R` twin is the mirror image.
+A `sphere` or `ellipsoid` with `sides: N` (or `sides: [N, rings]`) is a polyhedron of N longitudes and `rings`
+latitude bands from pole to pole (a whole number of at least 2; by default N // 2, at least 2: `sides: 4` is a
+square bipyramid, `sides: 8` a faceted ball) with its corners on the ball; the poles run along the part's local y
+(the ellipsoid's, after `rot`/`align`), faces are centred on the longitudes 2 pi k / N from local +z, and an
+ellipsoid stretches it by `r`. The distance is the largest distance to the faces' planes, measured in the stretched
+space: it never needs a Lipschitz correction. `torus` and `revolve` have no `sides` yet.
 `sides` on any other primitive is an error. A smooth `blend` on the part rounds the facets (`validate` warns):
 give the part `blend: 0`, or a `chamfer`/`stairs` join, for sharp faces. The distance of a frustum is the largest
 distance to its planes: exact inside, never more than the real one outside.

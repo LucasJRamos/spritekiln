@@ -105,12 +105,14 @@ def base(code, P, o, x, y, z):
     if code == SPHERE:
         dx, dy, dz = x - P[o], y - P[o + 1], z - P[o + 2]
         return math.sqrt(dx * dx + dy * dy + dz * dz) - P[o + 3]
-    if code == ELLIPSOID:  # c, r, R
+    if code == ELLIPSOID:  # c, r, R, sides (0: smooth; else rings, then each face's normal and offset)
         px, py, pz = x - P[o], y - P[o + 1], z - P[o + 2]
         qx = px * P[o + 6] + py * P[o + 9] + pz * P[o + 12]
         qy = px * P[o + 7] + py * P[o + 10] + pz * P[o + 13]
         qz = px * P[o + 8] + py * P[o + 11] + pz * P[o + 14]
         rx, ry, rz = P[o + 3], P[o + 4], P[o + 5]
+        if P[o + 15] > 0:
+            return _facet_ellipsoid(P, o, qx, qy, qz)
         k0 = math.sqrt((qx / rx) ** 2 + (qy / ry) ** 2 + (qz / rz) ** 2)
         k1 = math.sqrt((qx / (rx * rx)) ** 2 + (qy / (ry * ry)) ** 2 + (qz / (rz * rz)) ** 2)
         return k0 * (k0 - 1.0) / max(k1, 1e-9)
@@ -233,6 +235,18 @@ def _facet_cone(P, o, x, y, z):
         ang = 2.0 * math.pi * i / n
         side = max(side, qx * math.cos(ang) + qy * math.sin(ang) - ca * rad)
     return max(max(-s, s - length), side / math.sqrt(1.0 + slope * slope))
+
+
+@njit(cache=True)
+def _facet_ellipsoid(P, o, qx, qy, qz):
+    """sdf._facet_ellipsoid: the largest distance to the faces' planes, each in the space scaled by r."""
+    rx, ry, rz = P[o + 3], P[o + 4], P[o + 5]
+    best = -1e30
+    for i in range(int(P[o + 15]) * int(P[o + 16])):
+        s = o + 17 + 4 * i
+        gx, gy, gz = P[s] / rx, P[s + 1] / ry, P[s + 2] / rz
+        best = max(best, (qx * gx + qy * gy + qz * gz - P[s + 3]) / math.sqrt(gx * gx + gy * gy + gz * gz))
+    return best
 
 
 @njit(cache=True)

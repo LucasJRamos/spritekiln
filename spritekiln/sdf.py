@@ -59,7 +59,10 @@ def rot_z(a):
     return np.array([[c, -s, 0], [s, c, 0], [0, 0, 1]])
 
 
-def sphere(c, r):
+def sphere(c, r, sides=0, rings=0, R=None):
+    """A ball. `sides` >= 3 makes it a polyhedron instead: see `ellipsoid` (R turns its poles and faces)."""
+    if sides:
+        return ellipsoid(c, np.full(3, float(r)), R, sides, rings)
     c = np.asarray(c, float)
 
     def f(p):
@@ -70,10 +73,52 @@ def sphere(c, r):
     return f
 
 
-def ellipsoid(c, r, R=None):
-    """R: rotation matrix (local->world). Approximate (iq) distance."""
+def facet_planes(n, rings):
+    """(normals (F, 3), offsets (F,)) of the faces of the polyhedron inscribed in the unit sphere: `n` longitudes
+    and `rings` latitude bands from pole to pole (F = n * rings). Its corners lie on the sphere at the latitudes
+    of the bands and at longitudes (2k + 1) pi / n; a band's face is flat (a trapezoid, a triangle at a pole).
+    The poles are along local y and the faces are centred on longitudes 2 pi k / n from +z towards +x, a set
+    that is symmetric about z (an automatic _R twin is the mirror image of its _L source)."""
+    phi = -np.pi / 2 + np.pi * np.arange(rings + 1) / rings
+    rho, y = np.cos(phi) * np.cos(np.pi / n), np.sin(phi)  # the middle of a ring's chord, out and up
+    dr, dy = np.diff(rho), np.diff(y)
+    ln = np.sqrt(dr * dr + dy * dy)
+    nr, ny = dy / ln, -dr / ln  # the band's outward normal in the (out, up) half-plane
+    off = nr * rho[:-1] + ny * y[:-1]
+    lam = 2.0 * np.pi * np.arange(n) / n
+    nrm = np.stack(
+        [nr[:, None] * np.sin(lam), np.repeat(ny[:, None], n, 1), nr[:, None] * np.cos(lam)],
+        -1,
+    )
+    return nrm.reshape(-1, 3), np.repeat(off, n)
+
+
+def _facet_ellipsoid(c, r, R, n, rings):
+    """The polyhedron of `facet_planes`, scaled by r along its local axes. The distance is the largest of the
+    distances to its planes, each measured in the scaled space (normal / r, then normalised): exact inside, never
+    more than the real one outside, so it needs no `lipschitz` correction even for a 1:3 stretch."""
+    nrm, off = facet_planes(n, rings)
+    g = nrm / r
+    scale = np.sqrt((g * g).sum(-1))
+    gu, hu = g / scale[:, None], off / scale
+    Rm = np.eye(3) if R is None else np.asarray(R, float)
+
+    def f(p):
+        return ((p - c) @ Rm @ gu.T - hu).max(-1)
+
+    f.bound = (c, float(r.max()))
+    planes = tuple(float(x) for x in np.column_stack([nrm, off]).ravel())
+    f.ir = (ELLIPSOID, _ir(c, r) + _r9(R) + (float(n), float(rings)) + planes)
+    return f
+
+
+def ellipsoid(c, r, R=None, sides=0, rings=0):
+    """R: rotation matrix (local->world). Approximate (iq) distance. `sides` >= 3 makes it a polyhedron of that many
+    longitudes and `rings` latitude bands (default n // 2, at least 2) with its corners on the ellipsoid."""
     c = np.asarray(c, float)
     r = np.asarray(r, float)
+    if sides:
+        return _facet_ellipsoid(c, r, R, int(sides), int(rings) or max(2, int(sides) // 2))
     Rt = None if R is None else np.asarray(R).T
 
     def f(p):
@@ -85,7 +130,7 @@ def ellipsoid(c, r, R=None):
         return k0 * (k0 - 1.0) / np.maximum(k1, 1e-9)
 
     f.bound = (c, r.max())
-    f.ir = (ELLIPSOID, _ir(c, r) + _r9(R))  # q = (p - c) @ R
+    f.ir = (ELLIPSOID, _ir(c, r) + _r9(R) + (0.0,))  # q = (p - c) @ R; then the facet count (0: smooth)
     return f
 
 

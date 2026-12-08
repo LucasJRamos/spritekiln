@@ -223,6 +223,8 @@ OTHERS = {
     'membrane': '{membrane: {hub: [0, 0, 0], ring: [[0.1, 0, 0], [0, 0.1, 0], [-0.1, 0, 0]], sides: 4}}',
     'plane': '{plane: {n: [0, 1, 0], sides: 4}}',
     'tube': '{tube: {pts: [[0, 0, 0], [0.1, 0.2, 0], [0, 0.4, 0]], r: 0.05, sides: 4}}',
+    'torus': '{torus: {c: [0, 0, 0], R: 0.2, r: 0.05, sides: 4}}',
+    'revolve': '{revolve: {profile: {circle: 0.1}, sides: 4}}',
 }
 
 
@@ -273,3 +275,190 @@ def test_faceted_primitives_pose_golden(tmp_path, update_golden):
     out = str(tmp_path / 'sides.png')
     main(['pose', stage_spec(tmp_path, SIDES), '--dirs', 'all', '--scale', '1', '--no-crop', '-o', out])
     assert_image_matches(out, 'sides_pose_rest.png', update_golden)
+
+
+# ---------------------------------------------------------------- sphere and ellipsoid (`sides: N` or `[N, rings]`)
+
+ROUND = os.path.join(FIXTURES, 'sides', 'sides_round.yaml')
+TILT = sdf.rot_y(0.5) @ sdf.rot_x(-0.3)
+
+
+def test_sphere_with_sides_matches_between_numpy_and_numba():
+    fast = _fast()
+    rng = np.random.default_rng(23)
+    pts = rng.uniform(-1.2, 1.2, (3000, 3))
+    c = rng.uniform(-0.3, 0.3, 3)
+    for n in (3, 4, 5, 6, 8, 12):
+        for rings in (0, 2, 3, 5):
+            for R in (None, TILT):
+                prim = sdf.sphere(c, 0.4, n, rings, R)
+                np.testing.assert_allclose(
+                    fast.distances(prim, pts), prim(pts), rtol=0, atol=TOL, err_msg=f'sides {n}, rings {rings}'
+                )
+    for n in (3, 4, 5, 6, 8, 9):  # the default is n // 2 rings, at least 2: the same shape as writing it out
+        implicit, explicit = sdf.sphere(c, 0.4, n), sdf.sphere(c, 0.4, n, 0, TILT)
+        written = sdf.sphere(c, 0.4, n, max(2, n // 2))
+        np.testing.assert_array_equal(implicit(pts), written(pts))
+        np.testing.assert_array_equal(fast.distances(implicit, pts), fast.distances(written, pts))
+        assert explicit.ir[1][15:17] == (float(n), float(max(2, n // 2)))  # n and rings, after c, r, R
+    assert np.abs(sdf.sphere(c, 0.4, 8)(pts) - sdf.sphere(c, 0.4, 8, 2)(pts)).max() > 0.01  # rings matter
+    smooth = sdf.sphere(c, 0.4)  # without sides it is still the round ball
+    np.testing.assert_allclose(fast.distances(smooth, pts), smooth(pts), rtol=0, atol=TOL)
+
+
+def test_ellipsoid_with_sides_and_anisotropic_radii_matches_between_numpy_and_numba():
+    fast = _fast()
+    rng = np.random.default_rng(29)
+    pts = rng.uniform(-1.2, 1.2, (3000, 3))
+    for r in ((0.1, 0.3, 0.2), (0.45, 0.15, 0.3), (0.12, 0.12, 0.36)):
+        for n in (3, 4, 5, 7, 8):
+            for rings in (0, 2, 4):
+                c = rng.uniform(-0.3, 0.3, 3)
+                for R in (None, TILT):
+                    prim = sdf.ellipsoid(c, r, R, n, rings)
+                    np.testing.assert_allclose(
+                        fast.distances(prim, pts), prim(pts), rtol=0, atol=TOL, err_msg=f'r {r}, sides {n}, {rings}'
+                    )
+    smooth = sdf.ellipsoid(np.zeros(3), (0.1, 0.3, 0.2), TILT)  # without sides it is still the smooth ellipsoid
+    np.testing.assert_allclose(fast.distances(smooth, pts), smooth(pts), rtol=0, atol=TOL)
+
+
+def _round_surface(c, r, R, n, rings, m=16):
+    """Points on the surface of the polyhedron with its corners on the ellipsoid, from the corners (latitude bands
+    and longitudes (2k + 1) pi / n): a face is the quad of two adjacent corners of a ring and of the next one."""
+    phi = -np.pi / 2 + np.pi * np.arange(rings + 1) / rings
+    lam = (2 * np.arange(n + 1) + 1) * np.pi / n
+    corner = lambda a, lo: np.array([np.cos(a) * np.sin(lo), np.sin(a), np.cos(a) * np.cos(lo)])  # noqa: E731
+    t = np.linspace(0, 1, m)
+    s, w = (g.ravel()[:, None] for g in np.meshgrid(t, t))
+    out = []
+    for j in range(rings):
+        for k in range(n):
+            a, b = corner(phi[j], lam[k]), corner(phi[j], lam[k + 1])
+            d, e = corner(phi[j + 1], lam[k]), corner(phi[j + 1], lam[k + 1])
+            out.append((1 - s) * ((1 - w) * a + w * b) + s * ((1 - w) * d + w * e))
+    return c + (np.vstack(out) * r) @ R.T
+
+
+@pytest.mark.parametrize('n,rings', [(3, 0), (4, 0), (5, 3), (8, 0), (6, 4)])
+def test_faceted_sphere_and_ellipsoid_distance_never_exceeds_the_dense_sampling(n, rings):
+    """Outside, the distance is a lower bound: no point is farther from the shape than from a sample of its surface,
+    also for a stretch of 1:3 (every plane's distance is measured in the stretched space)."""
+    rng = np.random.default_rng(100 + n)
+    c = np.array([0.1, -0.05, 0.2])
+    pts = c + rng.uniform(-1.3, 1.3, (400, 3))
+    real = rings or max(2, n // 2)
+    shapes = {
+        'sphere': (sdf.sphere(c, 0.4, n, rings, TILT), (0.4, 0.4, 0.4)),
+        'flat ellipsoid': (sdf.ellipsoid(c, (0.4, 0.13, 0.2), TILT, n, rings), (0.4, 0.13, 0.2)),
+        'tall ellipsoid': (sdf.ellipsoid(c, (0.12, 0.36, 0.2), TILT, n, rings), (0.12, 0.36, 0.2)),
+        'unrotated 1:3': (sdf.ellipsoid(c, (0.4, 0.4 / 3, 0.2), None, n, rings), (0.4, 0.4 / 3, 0.2)),
+    }
+    for name, (prim, r) in shapes.items():
+        R = np.eye(3) if name.startswith('unrotated') else TILT
+        surface = _round_surface(c, np.asarray(r), R, n, real)
+        dense = np.sqrt(((pts[:, None, :] - surface[None]) ** 2).sum(-1)).min(1)
+        d = prim(pts)
+        out = d > 0
+        assert out.sum() > 100
+        assert (d[out] <= dense[out] + TOL).all(), f'{name} with {n} sides overestimates the distance'
+        far = out & (dense > 0.15)
+        assert far.sum() > 20
+        assert (d[far] >= 0.25 * dense[far]).all(), f'{name} with {n} sides is too loose'
+        assert getattr(prim, 'lipschitz', 1.0) == 1.0  # no glip needed: the planes are measured in the real space
+        assert (d[~out] <= 0).all() and (d[~out] >= -max(r)).all()  # inside, between the surface and the centre
+
+
+def test_a_four_sided_sphere_is_a_square_bipyramid():
+    r = 0.5
+    shape = sdf.sphere(np.zeros(3), r, 4)  # 2 rings by default: the poles and 4 corners on the equator
+    at = lambda *xyz: shape(np.array([xyz], float))[0]  # noqa: E731
+    inradius = r / np.sqrt(3)
+    assert at(0.0, 0.0, 0.0) == pytest.approx(-inradius)
+    assert at(0.0, r, 0.0) == pytest.approx(0.0, abs=1e-9)  # a pole
+    corner = r * np.sqrt(0.5)  # the equator corners sit at 45 degrees from the faces' centres (z, x, -z, -x)
+    assert at(corner, 0.0, corner) == pytest.approx(0.0, abs=1e-9)
+    face = np.array([0.0, 1.0, np.sqrt(2.0)]) / np.sqrt(3.0)  # the upper face towards +z
+    assert at(*(face * (inradius + 0.02))) == pytest.approx(0.02)
+    assert at(*(face * (inradius - 0.02))) == pytest.approx(-0.02)
+    tall = sdf.ellipsoid(np.zeros(3), (0.5, 1.5, 0.5), None, 4)  # stretched along y: poles at +-1.5
+    assert tall(np.array([[0.0, 1.5, 0.0]]))[0] == pytest.approx(0.0, abs=1e-9)
+    assert tall(np.array([[0.0, 1.51, 0.0]]))[0] > 0 > tall(np.array([[0.0, 1.49, 0.0]]))[0]
+
+
+ROUNDS = {
+    'sphere': '{sphere: {c: [0, 0, 0], r: 0.1, %s}}',
+    'ellipsoid': '{ellipsoid: {c: [0, 0, 0], r: [0.1, 0.2, 0.1], %s}}',
+}
+
+
+def test_sphere_and_ellipsoid_sides_are_validated(tmp_path):
+    def errors_of(body, sides):
+        path = _write(tmp_path, f'  a:\n    material: steel\n    prims:\n      - {body % f"sides: {sides}"}\n')
+        return S.check(S.load(path))[0]
+
+    for kind, body in ROUNDS.items():
+        for bad in ('2', '0', '-3', '3.5', '"4"', 'true', '[2, 3]', '[4.5, 3]'):
+            assert any(f'{kind}.sides' in e and 'at least 3' in e for e in errors_of(body, bad)), (kind, bad)
+        for bad in ('[4]', '[]', '[4, 3, 2]'):
+            assert any(f'{kind}.sides' in e and 'exactly 2' in e for e in errors_of(body, bad)), (kind, bad)
+        for bad in ('[4, 1]', '[4, 0]', '[4, 2.5]', '[4, "3"]', '[4, true]'):
+            assert any(f'{kind}.sides' in e and 'rings' in e and 'at least 2' in e for e in errors_of(body, bad)), bad
+        for ok in ('3', '8', '[3, 2]', '[8, 5]'):
+            assert errors_of(body, ok) == [], (kind, ok)
+    cone = '{cone: {a: [0, 0, 0], b: [0, 0.5, 0], r: 0.1, %s}}'  # rings are for round shapes only
+    assert any('cone.sides' in e for e in errors_of(cone, '[4, 2]'))
+    sides_round = {'$defs': schema.schema()['$defs'], '$ref': '#/$defs/sides_round'}
+    for ok in (3, 8, [3, 2], [8, 5]):
+        jsonschema.validate(ok, sides_round)
+    for bad in (2, 3.5, '4', [2, 2], [3, 1], [3], [3, 2, 1], [3.5, 2]):
+        with pytest.raises(jsonschema.ValidationError):
+            jsonschema.validate(bad, sides_round)
+    warned = _write(
+        tmp_path,
+        '  a:\n    material: steel\n    blend: 0.05\n    prims:\n      - sphere: {c: [0, 0, 0], r: 0.1, sides: 6}\n',
+    )
+    assert any('sides' in w and 'blend: 0' in w for w in S.check(S.load(warned))[1])
+
+
+def test_the_round_fixture_conforms_to_the_schema_and_validates_clean():
+    import json
+
+    with open(ROUND, encoding='utf-8') as fh:
+        doc = json.loads(json.dumps(S.yload(fh), default=str))
+    assert not list(jsonschema.Draft202012Validator(schema.schema()).iter_errors(doc))
+    assert S.check(S.load(ROUND)) == ([], [])
+
+
+def test_the_groups_of_a_spec_with_round_sides_match_between_numpy_and_numba(tmp_path):
+    fast = _fast()
+    from spritekiln.render import Scene
+    from spritekiln.scene_ir import compile_scene
+
+    spec = S.load(stage_spec(tmp_path, ROUND))
+    groups = {g.name: g for g in build(spec, rest_env(spec, 0.0))[0]}
+    assert {'ball', 'gem', 'stone_L', 'stone_R', 'pebble_L', 'pebble_R'} <= set(groups)
+    pts = np.random.default_rng(31).uniform(-0.7, 0.7, (400, 3))
+    for name, group in groups.items():
+        ir = compile_scene(Scene([group], 0.0))
+        numba = [
+            fast.group(0, *p, 1e9, ir.codes, ir.offs, ir.data, ir.gp, ir.gc, ir.gblend, ir.gb, ir.glip) for p in pts
+        ]
+        np.testing.assert_allclose(numba, group(pts, exact_within=1e9), rtol=0, atol=TOL, err_msg=name)
+    ball = groups['ball']  # 8 longitudes: between facets it is not the round ball of the same radius
+    assert np.abs(ball(pts, exact_within=1e9) - (np.linalg.norm(pts - [0, 0.55, 0], axis=1) - 0.22)).max() > 0.01
+
+
+@pytest.mark.parametrize('left', ['stone_L', 'pebble_L'])
+def test_mirrored_faceted_round_twins_are_mirror_images(tmp_path, left):
+    spec = S.load(stage_spec(tmp_path, ROUND))
+    groups = {g.name: g for g in build(spec, rest_env(spec, 0.0))[0]}
+    gl, gr = groups[left], groups[left.replace('_L', '_R')]
+    p = gl.bc + np.random.default_rng(3).uniform(-1, 1, (3000, 3)) * gl.br
+    np.testing.assert_allclose(gr(p * [-1, 1, 1], exact_within=10), gl(p, exact_within=10), atol=TOL)
+
+
+def test_faceted_round_primitives_pose_golden(tmp_path, update_golden):
+    out = str(tmp_path / 'sides_round.png')
+    main(['pose', stage_spec(tmp_path, ROUND), '--dirs', 'all', '--scale', '1', '--no-crop', '-o', out])
+    assert_image_matches(out, 'sides_round_pose_rest.png', update_golden)
