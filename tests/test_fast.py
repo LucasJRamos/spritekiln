@@ -164,6 +164,46 @@ def test_within_same_pixels_both_backends(tmp_path, monkeypatch):
     assert (paint['numpy'] == paint['numba']).mean() >= 0.999
 
 
+BAND_UP_PART = (
+    '  band_up:\n    material: red\n    space: hips\n    when: false\n'
+    '    prims: [{box: {c: [0, 0.45, 0], half: [0.4, 0.05, 0.4]}}]\n'
+)
+INLINE_BAND = '{box: {c: [0, 0.1, 0], half: [0.4, 0.15, 0.4]}}'
+INLINE_BAND_UP = '{box: {c: [0, 0.45, 0], half: [0.4, 0.05, 0.4]}}'
+
+
+def _within_text_spec(tmp_path, within, name):
+    from test_paint import SPEC
+
+    layers = WITHIN_LAYERS.replace('within: [band]', f'within: {within}')
+    p = tmp_path / f'{name}.yaml'
+    p.write_text((SPEC % layers) + BAND_PART + BAND_UP_PART, encoding='utf-8')
+    return S.load(str(p))
+
+
+@pytest.mark.parametrize(
+    ('inline', 'by_parts'),
+    [(f'[{INLINE_BAND}]', '[band]'), (f'[band, {INLINE_BAND_UP}]', '[band, band_up]')],
+    ids=['one inline prim', 'part and inline prim'],
+)
+def test_within_inline_prims_same_pixels_both_backends(tmp_path, monkeypatch, inline, by_parts):
+    paint = {}
+    for label, within in (('inline', inline), ('parts', by_parts)):
+        spec = _within_text_spec(tmp_path, within, label)
+        for name in ('numpy', 'numba'):
+            monkeypatch.setenv(backend.ENV, name)
+            paint[label, name] = pipeline.render_buffers(spec, rest_env(spec, 0.0), 0.0)[0].paint
+    monkeypatch.setenv(backend.ENV, 'numpy')
+    plain = _within_spec(tmp_path, False)
+    unlimited = pipeline.render_buffers(plain, rest_env(plain, 0.0), 0.0)[0].paint
+    column_layers = range(6)
+    painted = np.isin(paint['inline', 'numpy'], column_layers).sum()
+    assert 0 < painted < np.isin(unlimited, column_layers).sum()
+    for name in ('numpy', 'numba'):
+        assert np.array_equal(paint['inline', name], paint['parts', name])  # a volume, not a part, same pixels
+    assert (paint['inline', 'numpy'] == paint['inline', 'numba']).mean() >= 0.999
+
+
 def test_within_is_not_in_the_ir(tmp_path):
     """The IR holds geometry only: paint is evaluated on the hits, so a layer's `within` reaches the backends and
     the mesh export through `layer.mask`, and the compiled scene is the same with or without it."""

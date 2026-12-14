@@ -395,9 +395,16 @@ place from frame to frame; an `_R` twin gets them mirrored):
 | `spots` | `scale`, `density` (about the share of the surface painted), `seed`: noise blotches (moss, stains, freckles) |
 | `checker` | `size` |
 
-Any layer may add `within: [part, ...]`: the layer then paints only inside the volume of those parts' primitives
-(the pattern cut at their border, not shifted). A checker only on a shell part: `checker: {size: 0.1}` plus
-`within: [shell]`. Unknown part names, an empty list or a non-list are errors.
+Any layer may add `within: [item, ...]`: the layer then paints only inside the union of the volumes of its
+items (the pattern cut at their border, not shifted). An item is a part name (that part's primitives) or an
+inline primitive, a one-key mapping such as `{box: {c: [0, 0.1, 0], half: [0.4, 0.15, 0.4]}}`; items mix freely.
+An inline primitive is read in the painted part's own `space` and mirrored into its `_R` twin, and it draws
+nothing: use it for a volume that is not a visible part. `arc` and `plane` have no volume and are errors.
+Citing the painted part itself, directly or through `_L`/`_R` resolution, is an error: paint it in a `prims`
+layer, drop the `within`, or cite another part. A part with `when: false` is never drawn and can be cited as a
+volume; a cited part that is drawn hides the paint wherever it is in front of it. Make the volume enclose the
+painted surface: what lies outside it is not painted. Unknown part names, an empty list or a non-list are errors.
+A checker only on a shell part: `checker: {size: 0.1}` plus `within: [shell]`.
 
 A painted pixel keeps the part's light (normal, shadow, occlusion) and takes the paint material's ramp, outline
 colour, emissive flag and pixel count in `review`. `edge: true` lines use the paint material's `line_band`.

@@ -340,7 +340,7 @@
           "properties": {
             "material": {"type": "string"},
             "edge": {"type": "boolean", "description": "A 1 px line where this paint meets the rest of the part."},
-            "within": {"type": "array", "items": {"type": "string"}, "minItems": 1, "description": "Limit the layer to the volume of these parts' primitives: the pattern (or `prims` volume) intersected with them."},
+            "within": {"type": "array", "items": {"oneOf": [{"type": "string"}, {"$ref": "#/$defs/prim"}]}, "minItems": 1, "description": "Limit the layer to a volume: the pattern (or `prims` volume) intersected with the union of these items. An item is a part name (its primitives; not the part being painted) or an inline primitive, read in the painted part's space."},
             "prims": {"type": "array", "items": {"$ref": "#/$defs/prim"}, "description": "A volume: the surface inside these primitives is painted."},
             "stripes": {"$ref": "#/$defs/paint_bands"},
             "rings": {"$ref": "#/$defs/paint_bands"},
