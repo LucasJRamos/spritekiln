@@ -388,16 +388,26 @@
       }
     },
     "sides": {
-      "type": "integer", "minimum": 3,
-      "description": "Flat faces around the axis (3 or more, a whole number, not an expression); r is then the circumradius. A smooth part `blend` rounds the facets: use `blend: 0` for sharp faces."
+      "type": "integer", "minimum": 3, "maximum": 64,
+      "description": "Flat faces around the axis (3 to 64, a whole number, not an expression); r is then the circumradius. A smooth part `blend` rounds the facets: use `blend: 0` for sharp faces."
     },
     "sides_round": {
-      "description": "A polyhedron instead of a smooth ball: N longitudes (3 or more), or [N, rings] with rings latitude bands from pole to pole (2 or more; default N // 2, at least 2). The corners lie on the ball; the poles are along the part's local y. A smooth part `blend` rounds the facets: use `blend: 0`.",
+      "description": "A polyhedron instead of a smooth ball: N longitudes (3 to 64), or [N, rings] with rings latitude bands from pole to pole (2 to 32; default N // 2, at least 2). The corners lie on the ball; the poles are along the part's local y. A smooth part `blend` rounds the facets: use `blend: 0`.",
       "anyOf": [
         {"$ref": "#/$defs/sides"},
         {
           "type": "array", "minItems": 2, "maxItems": 2,
-          "prefixItems": [{"type": "integer", "minimum": 3}, {"type": "integer", "minimum": 2}]
+          "prefixItems": [{"type": "integer", "minimum": 3, "maximum": 64}, {"type": "integer", "minimum": 2, "maximum": 32}]
+        }
+      ]
+    },
+    "sides_torus": {
+      "description": "Flat faces round the ring (N, 3 to 64), or [N, M] with M faces across the tube too (3 to 64): R and r are then circumradii. A smooth part `blend` rounds the facets: use `blend: 0`.",
+      "anyOf": [
+        {"$ref": "#/$defs/sides"},
+        {
+          "type": "array", "minItems": 2, "maxItems": 2,
+          "prefixItems": [{"type": "integer", "minimum": 3, "maximum": 64}, {"type": "integer", "minimum": 3, "maximum": 64}]
         }
       ]
     },
@@ -436,8 +446,10 @@
     },
     "torus": {
       "type": "object", "additionalProperties": false, "required": ["c", "R", "r"],
+      "description": "A ring in the local xz plane. With `sides` a ring of N flat faces (R and r are circumradii); `sides: [N, M]` facets the tube's cross-section too.",
       "properties": {
         "c": {"$ref": "#/$defs/point"}, "R": {"$ref": "#/$defs/expr"}, "r": {"$ref": "#/$defs/expr"},
+        "sides": {"$ref": "#/$defs/sides_torus"},
         "rot": {"$ref": "#/$defs/vec"},
         "align": {"type": "array", "items": {"$ref": "#/$defs/point"}, "minItems": 2, "maxItems": 2},
         "shell": {"$ref": "#/$defs/expr", "description": "Hollow it: a shell this thick around its surface."}, "elongate": {"$ref": "#/$defs/vec", "description": "Stretch its middle: half lengths added along local x, y, z."}, "twist": {"$ref": "#/$defs/expr", "description": "Twist about local y, radians per unit."}, "bend": {"$ref": "#/$defs/expr", "description": "Bend in the local x-y plane, radians per unit along x."}
@@ -487,8 +499,9 @@
     },
     "revolve": {
       "type": "object", "additionalProperties": false, "required": ["profile"],
-      "description": "A 2D cross-section through the local y axis (x = distance from the axis, both sides) turned about local y: helmets, hats, bottles, bells.",
+      "description": "A 2D cross-section through the local y axis (x = distance from the axis, both sides) turned about local y: helmets, hats, bottles, bells. With `sides` the turn has that many flat faces (offset and profile sizes are then circumradii).",
       "properties": {
+        "sides": {"$ref": "#/$defs/sides"},
         "c": {"$ref": "#/$defs/point"}, "rot": {"$ref": "#/$defs/vec"}, "align": {"type": "array", "items": {"$ref": "#/$defs/point"}, "minItems": 2, "maxItems": 2},
         "profile": {"$ref": "#/$defs/profile"},
         "offset": {"$ref": "#/$defs/expr", "description": "Move the profile away from the axis (a ring)."},

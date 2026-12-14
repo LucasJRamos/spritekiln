@@ -180,6 +180,7 @@ Pixel artists draw plates, blades and brims with crisp edges. Rounded primitives
 | an asymmetric or cocked brim (a tricorne) | flat `extrude` plates (`rot: [1.5708, 0, 0]`, then tilted with `rot` z) |
 | a pyramid, a prism, a faceted spike or column of 3-8 faces | `cone` (`r: [r, 0]` for a pyramid), `cylinder` or `chain` with `sides: N`, in a part with `blend: 0` (a smooth blend rounds the facets) |
 | a faceted ball, a gem, a low-poly boulder | `sphere` or `ellipsoid` with `sides: N` or `[N, rings]`, in a part with `blend: 0` |
+| a faceted ring, helmet or bell | `torus` (`sides: N` or `[N, M]`) or `revolve` (`sides: N`) in a part with `blend: 0`; the radii are measured at the corners (circumradii) |
 | a horn, a tail, a tentacle, a strap, a hair lock | `tube` (tapered with `r: [start, end]`; push the inner points outwards for a tight curl) |
 | a curved blade, a scimitar | `extrude` with `bend` (it curves the outline, not the plate) |
 | armour joints, a stepped pedestal | `blend: {mode: chamfer}` or `{mode: stairs}` on flat-faced primitives |

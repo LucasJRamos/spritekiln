@@ -302,27 +302,39 @@ Primitives (each item is a one-key mapping):
 | `chain` | `pts: [...], r: [...], sides` (a run of cones through every point; for a smooth curve prefer `tube`) |
 | `box` | `c, half: [hx, hy, hz], rot, round` (blades, armour, props) |
 | `cylinder` | `a, b, r, round, sides` (with `sides` a prism: see "Faceted shapes") |
-| `torus` | `c, R, r, rot` (rings, halos, chains) |
+| `torus` | `c, R, r, rot, sides` (rings, halos, chains; with `sides` a faceted ring: see "Faceted shapes") |
 | `tri` | `a, b, c, th` |
 | `membrane` | `hub, ring: [...], th, scallop: [idx...], scallop_depth, fill_root` (wings, capes, sails) |
 | `arc` | `c, r, a0, a1, width, fade, dip, segments`: smear VFX; use `materials: [tail, mid, core]` |
 | `extrude` | `c, rot, align, profile, depth, round`: a 2D profile in the local x-y plane, `depth` thick along local z and centred on `c` (blades, axe heads, shields, plates, buckles); `round` rounds the edges of the front and back faces |
-| `revolve` | `c, rot, align, profile, offset, angle: [a0, a1]`: a cross-section turned about local y (helmets, hat crowns, hoods, bottles, bells); `angle` (radians from local +z towards +x) for a partial turn (a collar open at the front) |
+| `revolve` | `c, rot, align, profile, offset, angle: [a0, a1], sides`: a cross-section turned about local y (helmets, hat crowns, hoods, bottles, bells); `angle` (radians from local +z towards +x) for a partial turn (a collar open at the front); `sides` for a faceted turn (see "Faceted shapes") |
 | `tube` | `pts: [...], r` or `r: [start, end]`: a smooth round tube (horns, tails, straps, hair locks); see below |
 | `plane` | `n, at` or `n, c`: **only under `cut:`**; removes the side `n` points to, from the plane at distance `at` along `n` (normalised first) or through `c` (the hem of a cape, an open front) |
 
-**Faceted shapes** (`sides`): `cone`, `cylinder` and `chain` take `sides: N` (a whole number, 3 or more, written
+**Faceted shapes** (`sides`): `cone`, `cylinder` and `chain` take `sides: N` (a whole number from 3 to 64, written
 as a number, not an expression) and become flat-faced: a `cone` is a frustum of N faces with flat caps, and
 `r: [r1, 0]` makes a pyramid; a `cylinder` is a prism (its `round` still rounds the rims of the caps); every
 segment of a `chain` is such a frustum. `r` is then the **circumradius** (the corners' distance from the axis).
 One face looks up (the part's y axis seen from the primitive's axis, its z when the axis runs along y), so a
 square pyramid on a vertical axis has its faces towards x and z, and an automatic `_R` twin is the mirror image.
 A `sphere` or `ellipsoid` with `sides: N` (or `sides: [N, rings]`) is a polyhedron of N longitudes and `rings`
-latitude bands from pole to pole (a whole number of at least 2; by default N // 2, at least 2: `sides: 4` is a
+latitude bands from pole to pole (a whole number from 2 to 32; by default N // 2, at least 2: `sides: 4` is a
 square bipyramid, `sides: 8` a faceted ball) with its corners on the ball; the poles run along the part's local y
 (the ellipsoid's, after `rot`/`align`), faces are centred on the longitudes 2 pi k / N from local +z, and an
 ellipsoid stretches it by `r`. The distance is the largest distance to the faces' planes, measured in the stretched
-space: it never needs a Lipschitz correction. `torus` and `revolve` have no `sides` yet.
+space: for a sphere or an ellipsoid it never needs a Lipschitz correction.
+A `torus` with `sides: N` turns its ring into an N-gon of N straight stretches, with a round tube;
+`sides: [N, M]` also gives its cross-section M faces, one of them facing straight out from the axis:
+`sides: [6, 4]` is a hexagonal ring of square section (at its corners), flat on top and underneath at
+`r cos(pi / 4)` from its mid-plane. A `revolve` takes `sides: N` only (a list is an error) and
+may still have a partial `angle`: the wedge stays exact. In both, the radii (a torus's `R` and `r`; a revolve's
+`offset` plus the profile's x) are **circumradii** (the corners' distance from the axis), and one face is
+centred on local +z. So the hole of a faceted torus is an N-gon of circumradius `R - r`, and the ring is thinner
+in the middle of the faces than at the corners. The limits are: `sides` N from 3 to 64, `rings` from 2 to 32,
+and the section's M from 3 to 64; a spec over them is an error. The faceted turn measures the distance to an
+N-gon, which is not an exact distance (its gradient reaches `1 / cos(pi / N)`), so such a part carries that
+factor as a Lipschitz correction: its render is slower for small N (about 2 times for N = 3) and the distances
+`validate` reads between parts are conservative.
 `sides` on any other primitive is an error. A smooth `blend` on the part rounds the facets (`validate` warns):
 give the part `blend: 0`, or a `chamfer`/`stairs` join, for sharp faces. The distance of a frustum is the largest
 distance to its planes: exact inside, never more than the real one outside.
@@ -342,8 +354,8 @@ platform); a further `rot` z tilts that plate about its front-back line.
   to P0 (curves, leaves, cloth outlines, hoods).
 - A `revolve` profile is the **whole cross-section through the axis**, both sides drawn (x = distance from the
   axis; only the x ≥ 0 half is used, but the outline must be closed), or one side with `offset` for a ring. A
-  `revolve` turned about a vertical axis can only make round things; for an asymmetric brim use `extrude`
-  plates.
+  `revolve` turned about a vertical axis makes round things, or with `sides` a regular N-gon of them; for an
+  asymmetric brim use `extrude` plates.
 - `validate` warns when a `rect` or `circle` profile is narrower than a pixel.
 
 **Tubes**: the path starts at the first point and ends at the last; every point in between pulls the curve

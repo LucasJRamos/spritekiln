@@ -166,12 +166,14 @@ def base(code, P, o, x, y, z):
         else:
             d = (x2 if xx > 0 else 0.0) + (y2 if yy > 0 else 0.0)
         return _sgn(d) * math.sqrt(abs(d)) / baba - rd
-    if code == TORUS:  # c, R_major, r_minor, R
+    if code == TORUS:  # c, R_major, r_minor, R, sides, tube sides (0: round)
         px, py, pz = x - P[o], y - P[o + 1], z - P[o + 2]
         qx = px * P[o + 5] + py * P[o + 8] + pz * P[o + 11]
         qy = px * P[o + 6] + py * P[o + 9] + pz * P[o + 12]
         qz = px * P[o + 7] + py * P[o + 10] + pz * P[o + 13]
-        a = math.sqrt(qx * qx + qz * qz) - P[o + 3]
+        a = (_facet_radius(qx, qz, P[o + 14]) if P[o + 14] > 0 else math.sqrt(qx * qx + qz * qz)) - P[o + 3]
+        if P[o + 15] > 0:
+            return _ngon(a, qy, P[o + 4], P[o + 15])
         return math.sqrt(a * a + qy * qy) - P[o + 4]
     if code == PLANE:  # c, n
         return (P[o] - x) * P[o + 3] + (P[o + 1] - y) * P[o + 4] + (P[o + 2] - z) * P[o + 5]
@@ -182,9 +184,10 @@ def base(code, P, o, x, y, z):
         wz = abs(qz) - (P[o + 12] - rd)
         o0, o1 = max(wx, 0.0), max(wz, 0.0)
         return min(max(wx, wz), 0.0) + math.sqrt(o0 * o0 + o1 * o1) - rd
-    if code == REVOLVE:  # c, R, offset, a0, a1, partial, profile
+    if code == REVOLVE:  # c, R, offset, a0, a1, partial, sides (0: round), profile
         qx, qy, qz = _local(P, o, x, y, z)
-        d = _profile(P, o + 16, math.sqrt(qx * qx + qz * qz) - P[o + 12], qy)
+        rad = _facet_radius(qx, qz, P[o + 16]) if P[o + 16] > 0 else math.sqrt(qx * qx + qz * qz)
+        d = _profile(P, o + 17, rad - P[o + 12], qy)
         return max(d, _wedge(qx, qz, P[o + 13], P[o + 14])) if P[o + 15] > 0 else d
     if code == TUBE:  # segments, r0, r1, then A B C of each segment
         ns, r0, r1 = int(P[o]), P[o + 1], P[o + 2]
@@ -214,6 +217,14 @@ def _ngon(qx, qy, r, n):
     dy = max(py - r * math.sin(an), 0.0)
     ox = max(dx, 0.0)
     return math.sqrt(ox * ox + dy * dy) + min(dx, 0.0)
+
+
+@njit(cache=True)
+def _facet_radius(x, z, n):
+    """sdf._facet_radius: the distance from the axis measured to a regular n-gon, faces centred from +z towards +x."""
+    an = math.pi / n
+    bn = _mod(math.atan2(x, z) + an, 2.0 * an) - an
+    return math.sqrt(x * x + z * z) * math.cos(bn) / math.cos(an)
 
 
 @njit(cache=True)

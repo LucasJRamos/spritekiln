@@ -314,20 +314,38 @@ def cylinder(a, b, r, round_=0.0, sides=0, facing=None):
     return f
 
 
-def torus(c, R_major, r_minor, R=None):
-    """Torus lying in local XZ plane."""
+def _facet_radius(x, z, n):
+    """The distance from the axis of a revolved shape, measured to a regular n-gon: the polygon is the set where it
+    equals the circumradius, its faces are centred on angles 2 pi k / n from +z towards +x (symmetric about z) and
+    its corners lie on the circle of that radius. Its gradient reaches 1 / cos(pi / n) in the plane, so a distance
+    built on it needs that `lipschitz` factor."""
+    an = np.pi / n
+    bn = _mod(np.arctan2(x, z) + an, 2.0 * an) - an
+    return np.sqrt(x * x + z * z) * np.cos(bn) / np.cos(an)
+
+
+def torus(c, R_major, r_minor, R=None, sides=0, tube_sides=0):
+    """Torus lying in local XZ plane. `sides` >= 3 gives the ring that many flat faces round the axis (R_major and
+    r_minor are then circumradii: the hole is a polygon of circumradius R_major - r_minor, and the ring is thinner
+    across the faces); `tube_sides` >= 3 gives its cross-section that many faces (a tube of circumradius r_minor)."""
     c = np.asarray(c, float)
     RT = None if R is None else np.asarray(R)
+    n, m = int(sides), int(tube_sides)
 
     def f(p):
         q = p - c
         if RT is not None:
             q = q @ RT
-        qx = np.sqrt(q[:, 0] ** 2 + q[:, 2] ** 2) - R_major
+        rho = _facet_radius(q[:, 0], q[:, 2], n) if n else np.sqrt(q[:, 0] ** 2 + q[:, 2] ** 2)
+        qx = rho - R_major
+        if m:
+            return _ngon(qx, q[:, 1], r_minor, m)
         return np.sqrt(qx**2 + q[:, 1] ** 2) - r_minor
 
     f.bound = (c, R_major + r_minor)
-    f.ir = (TORUS, _ir(c, R_major, r_minor) + _r9(R))  # q = (p - c) @ R
+    f.ir = (TORUS, _ir(c, R_major, r_minor) + _r9(R) + (float(n), float(m)))  # q = (p - c) @ R; then the facet counts
+    if n:
+        f.lipschitz = 1.0 / float(np.cos(np.pi / n))  # the polygon's radius is not a distance
     return f
 
 
@@ -564,23 +582,29 @@ def _wedge(x, z, a0, a1):
     return dist * np.sign(c0 * px - s0 * py)
 
 
-def revolve(c, R, profile, offset=0.0, angle=None):
+def revolve(c, R, profile, offset=0.0, angle=None, sides=0):
     """A 2D profile in the (radius, height) half-plane turned about local y (IQ's opRevolution); `offset` moves
-    it away from the axis; `angle`: [a0, a1] radians from local +z towards +x for a partial turn."""
+    it away from the axis; `angle`: [a0, a1] radians from local +z towards +x for a partial turn. `sides` >= 3
+    gives the turn that many flat faces (the radius is then measured to a polygon, so offset and profile sizes are
+    circumradii and the solid is thinner across the faces)."""
     c = np.asarray(c, float)
     R = np.eye(3) if R is None else np.asarray(R, float)
     offset = float(offset)
     a0, a1 = (float(angle[0]), float(angle[1])) if angle is not None else (0.0, 2 * np.pi)
     partial = a1 - a0 < 2 * np.pi - 1e-9
+    n = int(sides)
 
     def f(p):
         q = (p - c) @ R
-        r = np.sqrt(q[:, 0] ** 2 + q[:, 2] ** 2) - offset
+        r = (_facet_radius(q[:, 0], q[:, 2], n) if n else np.sqrt(q[:, 0] ** 2 + q[:, 2] ** 2)) - offset
         d = profile(np.stack([r, q[:, 1]], -1))
         return np.maximum(d, _wedge(q[:, 0], q[:, 2], a0, a1)) if partial else d
 
     f.bound = (c, profile.radius + offset)
-    f.ir = (REVOLVE, _ir(c) + _r9(R) + (offset, a0, a1, float(partial)) + tuple(float(x) for x in profile.ir))
+    # q = (p - c) @ R; then the facet count and the profile
+    f.ir = (REVOLVE, _ir(c) + _r9(R) + (offset, a0, a1, float(partial), float(n)) + tuple(float(x) for x in profile.ir))
+    if n:
+        f.lipschitz = 1.0 / float(np.cos(np.pi / n))  # the polygon's radius is not a distance
     return f
 
 

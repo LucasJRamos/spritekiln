@@ -298,21 +298,28 @@ def _profile(ctx, a, where, m, us):
     return bezier_path(pts)
 
 
-SIDES_KINDS = ('cone', 'cylinder', 'chain', 'sphere', 'ellipsoid')  # the primitives `sides` facets
+SIDES_KINDS = ('cone', 'cylinder', 'chain', 'sphere', 'ellipsoid', 'torus', 'revolve')  # the primitives `sides` facets
 RINGS_KINDS = ('sphere', 'ellipsoid')  # those that also take `sides: [N, rings]`
+TUBE_KINDS = ('torus',)  # the one that takes `sides: [N, M]`: M faces across the tube
+# Ceilings, checked before anything is built: a facet table grows with N * rings, and nothing past these reads as flat.
+MAX_SIDES = 64
+MAX_RINGS = 32
+MAX_TUBE_SIDES = 64
 
 
 def _sides(a, kind, w, ctx, part, where_base, part_name):
-    """(sides, rings) of a primitive mapping ((0, 0) when absent): `sides` is a whole number of at least 3, written
+    """(sides, rings) of a primitive mapping ((0, 0) when absent): `sides` is a whole number of 3 to 64, written
     as a number (not an expression), on a primitive that can be faceted; a sphere or an ellipsoid may give
-    `[N, rings]` (rings: whole number of at least 2, 0 = the default). A smooth `blend` on the part rounds the
-    facets: a note."""
+    `[N, rings]` (rings: whole number of 2 to 32, 0 = the default), a torus `[N, M]` (M, the faces across the tube
+    and the second value returned: 3 to 64). A smooth `blend` on the part rounds the facets: a note."""
     if not isinstance(a, dict) or 'sides' not in a:
         return 0, 0
     n = a['sides']
     rings = 0
     if kind not in SIDES_KINDS:
         raise ExprError(f'{w}.sides: a {kind} has no sides to set (`sides` facets {", ".join(SIDES_KINDS)})')
+    if kind == 'revolve' and isinstance(n, list):
+        raise ExprError(f'{w}.sides: a revolve takes one whole number (the faces round its axis), got {n!r}')
     if kind in RINGS_KINDS and isinstance(n, list):
         if len(n) != 2:
             raise ExprError(
@@ -321,8 +328,23 @@ def _sides(a, kind, w, ctx, part, where_base, part_name):
         n, rings = n
         if isinstance(rings, bool) or not isinstance(rings, int) or rings < 2:
             raise ExprError(f'{w}.sides: rings {rings!r} is not a whole number of at least 2 (pole-to-pole bands)')
+        if rings > MAX_RINGS:
+            raise ExprError(f'{w}.sides: rings {rings} is over the maximum of {MAX_RINGS}')
+    elif kind in TUBE_KINDS and isinstance(n, list):
+        if len(n) != 2:
+            raise ExprError(
+                f'{w}.sides: [N, M] takes exactly 2 whole numbers (faces round the ring, faces across the tube), '
+                f'got {n!r}'
+            )
+        n, rings = n
+        if isinstance(rings, bool) or not isinstance(rings, int) or rings < 3:
+            raise ExprError(f'{w}.sides: tube sides {rings!r} is not a whole number of at least 3 (M of [N, M])')
+        if rings > MAX_TUBE_SIDES:
+            raise ExprError(f'{w}.sides: tube sides {rings} is over the maximum of {MAX_TUBE_SIDES}')
     if isinstance(n, bool) or not isinstance(n, int) or n < 3:
         raise ExprError(f'{w}.sides: {n!r} is not a whole number of at least 3 (a {kind} needs 3 or more flat faces)')
+    if n > MAX_SIDES:
+        raise ExprError(f'{w}.sides: {n} is over the maximum of {MAX_SIDES}')
     if ctx.notes is not None and where_base == f'parts.{part_name}.prims':
         mode, k, _, _ = _blend(part.get('blend', 0.0), f'parts.{part_name}.blend')
         if mode == SMOOTH and k > 0:
@@ -373,7 +395,7 @@ def _prims(ctx, part_name, part, space, m, prim_list, where_base):
             if ang is not None:
                 a0, a1 = (float(v) for v in ctx.val(ang, w + '.angle'))
                 ang = (-a1, -a0) if m else (a0, a1)
-            out.append(revolve(P('c', [0, 0, 0]), rotm(), prof, float(V('offset', 0.0)) * us, ang))
+            out.append(revolve(P('c', [0, 0, 0]), rotm(), prof, float(V('offset', 0.0)) * us, ang, sides))
         elif kind == 'tube':
             pts = [ctx.point(p, space, f'{w}.pts[{j}]', m) for j, p in enumerate(a.get('pts') or [])]
             if len(pts) < 3:
@@ -401,7 +423,8 @@ def _prims(ctx, part_name, part, space, m, prim_list, where_base):
         elif kind == 'cylinder':
             out.append(cylinder(P('a'), P('b'), float(V('r')) * us, float(V('round', 0.0)), sides, facing))
         elif kind == 'torus':
-            out.append(torus(P('c'), float(V('R')) * us, float(V('r')) * us, rotm()))
+            # a torus has no rings: the second value of `_sides` is M, the faces across its tube
+            out.append(torus(P('c'), float(V('R')) * us, float(V('r')) * us, rotm(), sides, rings))
         elif kind == 'tri':
             out.append(triangle(P('a'), P('b'), P('c'), float(V('th', 0.012))))
         elif kind == 'membrane':
