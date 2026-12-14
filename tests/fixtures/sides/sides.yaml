@@ -1,0 +1,43 @@
+spritekiln: 1
+# Golden fixture for faceted primitives: `sides` on a cone (a pyramid), a cylinder (prisms, one with rounded rims) and
+# a chain, with mirrored _L parts on a tilted axis. Every part has `blend: 0` (the default): sharp faces.
+name: sides
+kind: character
+size: 48
+directions: 4
+camera: {pitch: 38, scale: 0.05, center: [0, 0.75, 0]}
+shadow: {rx: 9, ry: 3, alpha: 120}
+ramps:
+  steel: ["#14121c", "#3a3f52", "#6b7390", "#a7b0c8", "#e6ebf5"]
+  gold: ["#2a1806", "#6e4a12", "#b88a2a", "#f2d27a"]
+materials:
+  steel: {ramp: steel}
+  gold: {ramp: gold, bands: [1, 3]}
+channels:
+  root: [0, 0, 0]
+bones:
+  hips: {parent: root, pos: [0, 0.5, 0]}
+parts:
+  pyramid:                # a cone with r: [r, 0] and 4 sides
+    material: steel
+    space: hips
+    prims:
+      - cone: {a: [0, -0.1, 0], b: [0, 0.3, 0], r: [0.32, 0], sides: 4}
+  plinth:                 # a prism of 5 sides with rounded rims
+    material: gold
+    space: hips
+    prims:
+      - cylinder: {a: [0, -0.3, 0], b: [0, -0.1, 0], r: 0.22, round: 0.02, sides: 5}
+  fin_L:                  # a frustum of 3 sides on a tilted axis
+    material: gold
+    space: hips
+    prims:
+      - cone: {a: [0.22, -0.2, 0], b: [0.4, 0.3, 0.1], r: [0.12, 0.05], sides: 3}
+  post_L:                 # a prism of 5 sides on a tilted axis, and a chain of 3 sides
+    material: steel
+    space: hips
+    prims:
+      - cylinder: {a: [0.2, -0.28, 0.05], b: [0.3, -0.1, 0.2], r: 0.06, sides: 5}
+      - chain: {pts: [[0.2, -0.1, 0.2], [0.3, 0.1, 0.25], [0.28, 0.3, 0.2]], r: [0.07, 0.06, 0.02], sides: 3}
+animations:
+  idle: {frames: 1, ms: 100}

@@ -1,0 +1,42 @@
+spritekiln: 1
+# Golden fixture for faceted round primitives: `sides` on a sphere (a faceted ball, a gem with [N, rings]) and on an
+# ellipsoid (stretched and turned, with a mirrored _L part). Every part has `blend: 0` (the default): sharp faces.
+name: sides_round
+kind: character
+size: 48
+directions: 4
+camera: {pitch: 38, scale: 0.05, center: [0, 0.75, 0]}
+shadow: {rx: 9, ry: 3, alpha: 120}
+ramps:
+  steel: ["#14121c", "#3a3f52", "#6b7390", "#a7b0c8", "#e6ebf5"]
+  gold: ["#2a1806", "#6e4a12", "#b88a2a", "#f2d27a"]
+materials:
+  steel: {ramp: steel}
+  gold: {ramp: gold, bands: [1, 3]}
+channels:
+  root: [0, 0, 0]
+bones:
+  hips: {parent: root, pos: [0, 0.5, 0]}
+parts:
+  ball:                   # a ball of 8 longitudes (and 4 rings)
+    material: steel
+    space: hips
+    prims:
+      - sphere: {c: [0, 0.05, 0], r: 0.22, sides: 8}
+  gem:                    # 5 longitudes and 3 rings
+    material: gold
+    space: hips
+    prims:
+      - sphere: {c: [0, -0.25, 0.05], r: 0.1, sides: [5, 3]}
+  stone_L:                # a stretched, turned ellipsoid of 6 sides
+    material: gold
+    space: hips
+    prims:
+      - ellipsoid: {c: [0.3, 0.1, 0.05], r: [0.1, 0.22, 0.14], rot: [0.3, 0.2, 0.4], sides: 6}
+  pebble_L:               # a flat ellipsoid of 4 sides, 3 rings
+    material: steel
+    space: hips
+    prims:
+      - ellipsoid: {c: [0.2, -0.22, 0.08], r: [0.14, 0.05, 0.09], sides: [4, 3]}
+animations:
+  idle: {frames: 1, ms: 100}
