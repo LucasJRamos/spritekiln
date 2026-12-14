@@ -64,6 +64,26 @@ def _write(tmp_path, text, name='spec.yaml'):
     return str(p)
 
 
+def _valid_with_within(tmp_path, within):
+    from test_paint import SPEC
+
+    layer = f'      - material: red\n        checker: {{size: 0.1}}\n        within: {within}'
+    path = tmp_path / 'within.yaml'
+    path.write_text(SPEC % layer, encoding='utf-8')
+    with open(path, encoding='utf-8') as fh:
+        doc = json.loads(json.dumps(S.yload(fh), default=str))
+    return jsonschema.Draft202012Validator(schema.schema()).is_valid(doc)
+
+
+def test_schema_within_takes_part_names_and_inline_prims(tmp_path):
+    assert _valid_with_within(tmp_path, '[band]')
+    assert _valid_with_within(tmp_path, '[{box: {c: [0, 0, 0], half: [1, 1, 1]}}]')
+    assert _valid_with_within(tmp_path, '[{box: {c: [0, 0, 0], half: [1, 1, 1]}}, band]')
+    assert not _valid_with_within(tmp_path, '[]')
+    assert not _valid_with_within(tmp_path, '[3]')
+    assert not _valid_with_within(tmp_path, '[{box: 1, sphere: 2}]')
+
+
 def test_typos_are_warnings_with_positions(tmp_path):
     errors, warnings = S.check(S.load(_write(tmp_path, TYPOS)))
     text = '\n'.join(warnings)

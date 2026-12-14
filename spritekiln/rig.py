@@ -93,6 +93,7 @@ class Ctx:
         self.notes = notes  # a list to collect geometry warnings in (thin shells...), or None
         self.snap = set(spec.get('snap') or []) if snap else set()
         self.rest = None  # the rest pose's frames, for snapping
+        self.volume_prims = {}  # (part, mirrored) -> that part's prims as a `within` volume; one pose only
 
     def snapped(self, name, frame):
         """A frame listed in the spec's `snap`, moved so that its screen offset from the rest pose is a whole
@@ -404,6 +405,53 @@ def _prims(ctx, part_name, part, space, m, prim_list, where_base):
     return out
 
 
+def _within(ctx, names, m, where, part_name, part, space, material):
+    """The volume a layer's `within` limits it to (paint.volume, in model space): the primitives of the parts it
+    names, plus the inline primitives it lists (read in the space of the part being painted, mirrored with it)."""
+    parts = ctx.spec['parts']
+    if not isinstance(names, list) or not names:
+        raise ExprError(f'{where}.within: a non-empty list of part names, like [shell, rim]')
+    prims = []
+    for j, n in enumerate(names):
+        if isinstance(n, dict):
+            if 'arc' in n:
+                raise ExprError(f'{where}.within[{j}]: an arc (a smear) has no volume to limit to')
+            built = _prims(ctx, part_name, part, space, m, [n], f'{where}.within[{j}]')
+            prims += [p for p in built if not isinstance(p, tuple)]
+            continue
+        if not isinstance(n, str):
+            raise ExprError(
+                f'{where}.within[{j}]: a part name or a primitive like {{box: {{c: [0, 0, 0], half: [1, 1, 1]}}}}'
+            )
+        twin = n[:-2] + '_R'
+        key = twin if m and n.endswith('_L') and twin in parts else n  # the _R twin limits itself to its side
+        if key not in parts:
+            raise ExprError(f'{where}.within: unknown part "{n}" (parts: {", ".join(parts)})')
+        if key == part_name:
+            raise ExprError(
+                f'{where}.within: part "{key}" is the part being painted, so its "{material}" layer would be limited '
+                'to itself: use a `prims` layer, paint without `within`, or name another part (a `when: false` part '
+                'is a volume that is never drawn)'
+            )
+        ref = parts[key]
+        plist = ref.get('prims') or []
+        if any(isinstance(p, dict) and 'arc' in p for p in plist):
+            raise ExprError(f'{where}.within: part "{key}" is an arc (a smear): it has no volume to limit to')
+        ref_m = ref.get('_mirror', False)
+        if (key, ref_m) not in ctx.volume_prims:
+            old = ctx.side(ref_m)
+            try:
+                ref_space = ctx.frame(ref.get('space', 'root'), f'parts.{key}.space')
+                built = _prims(ctx, key, ref, ref_space, ref_m, plist, f'{where}.within[{key}].prims')
+            finally:
+                ctx.env['sx'] = old
+            ctx.volume_prims[(key, ref_m)] = [p for p in built if not isinstance(p, tuple)]
+        prims += ctx.volume_prims[(key, ref_m)]
+    from . import paint as P
+
+    return P.volume(prims)
+
+
 def _paint(ctx, part_name, part, space, m, where):
     """The part's `paint:` layers (paint.Layer), in order (later ones win)."""
     from . import paint as P
@@ -441,6 +489,8 @@ def _paint(ctx, part_name, part, space, m, where):
                 mask = P.spots(float(v('scale', 0.1)), float(v('density', 0.3)), int(v('seed', 0)))
             else:
                 mask = P.checker(float(v('size', 0.1)))
+        if 'within' in item:
+            mask = P.restrict(mask, _within(ctx, item['within'], m, w, part_name, part, space, item['material']))
         if thin is not None:
             ctx.thin(thin * us, f'{w}.{kind}', 'width', us)
         out.append(P.Layer(item['material'], mask, item.get('edge', False), thin))
